@@ -103,12 +103,13 @@ class APOGEEDomeFlatMacro(Macro):
 
             self.command.info(text="Calling ff_lamp.on")
 
-            asyncio.create_task(
+            self._run_in_background(
                 self.send_command(
                     "mcp",
                     "ff.on",
                     time_limit=config["timeouts"]["lamps"],
-                )
+                ),
+                "Turning on the FF lamps",
             )
             await asyncio.sleep(time_to_flash)
 

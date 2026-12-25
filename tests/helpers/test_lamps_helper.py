@@ -68,6 +68,19 @@ async def test_turn_lamp_on_waits_for_warm_up(apo, lamps):
     assert "Lamps HgCd,Ne are on and warmed up." in apo.actor.mock_replies
 
 
+async def test_turn_one_lamp_on(apo, lamps):
+    await lamps.turn_lamp(apo.command, "Ne", True)
+    assert "Lamp Ne is on and warmed up." in apo.actor.mock_replies
+
+
+async def test_turn_two_lamps_off(apo, lamps):
+    for lamp in ["HgCd", "Ne"]:
+        apo.set_lamp(lamp, True, elapsed=100)
+
+    await lamps.turn_lamp(apo.command, ["HgCd", "Ne"], False)
+    assert "Lamps HgCd,Ne are off." in apo.actor.mock_replies
+
+
 async def test_turn_lamp_already_on(apo, lamps):
     apo.set_lamp("Ne", True, elapsed=100)
 
@@ -93,7 +106,7 @@ async def test_turn_lamp_off(apo, lamps):
     await lamps.turn_lamp(apo.command, "Ne", False)
 
     assert apo.sent == ["mcp ne_off"]
-    assert "Lamps Ne are off." in apo.actor.mock_replies
+    assert "Lamp Ne is off." in apo.actor.mock_replies
 
 
 async def test_turn_lamp_invalid(observatory):

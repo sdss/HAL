@@ -189,7 +189,7 @@ class AutoPilotMacro(Macro):
 
         c_id = self.helpers.jaeger.configuration.configuration_id
         d_id = self.helpers.jaeger.configuration.design_id
-        self._auto_pilot_message(f"Processign configuration {c_id} ({d_id})")
+        self._auto_pilot_message(f"Processing configuration {c_id} ({d_id})")
 
     async def goto_field(self):
         """Runs the go-to field procedure."""
@@ -295,6 +295,7 @@ class AutoPilotMacro(Macro):
             count_apogee=count,
             boss_exptime=exptime,
             apogee_exptime=apogee_exptime,
+            initial_apogee_dither=self.helpers.apogee.get_dither_position() or "A",
         )
 
         # Calculate the time to preload the next design and schedule it. This may
@@ -381,7 +382,7 @@ class AutoPilotMacro(Macro):
             assert ahead_time is not None and ahead_time >= 0
             ahead_time = round(ahead_time, 1)
 
-            self._auto_pilot_message(f"Wating {ahead_time} s before preloading design")
+            self._auto_pilot_message(f"Waiting {ahead_time} s before preloading design")
             while True:
                 self.system_state.update_time_remaining()
                 if self.system_state.exposure_time_remaining <= ahead_time:

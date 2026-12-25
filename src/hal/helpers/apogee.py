@@ -237,7 +237,8 @@ class APOGEEHelper(SpectrographHelper):
         if position is None or None in position.value:
             return None
 
-        return position.value[1]
+        # The keyword is "?" if the mechanism is not at a named position.
+        return position.value[1] if position.value[1] in ["A", "B"] else None
 
     async def set_dither_position(
         self,

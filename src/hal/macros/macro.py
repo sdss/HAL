@@ -25,6 +25,7 @@ from hal.helpers.overhead import OverheadHelper
 
 
 if TYPE_CHECKING:
+    from collections.abc import Coroutine
     from types import CoroutineType
 
     from hal.actor import HALCommandType
@@ -118,6 +119,8 @@ class Macro:
         self.failed: bool = False
         self.cancelled: bool = False
 
+        self._background_tasks: set[asyncio.Task] = set()
+
         self._running_task: asyncio.Task | None = None
         self._running_event = asyncio.Event()
         self._running_event.set()  # Won't unset until the macro is actually running.
@@ -125,6 +128,33 @@ class Macro:
     def __repr__(self):
         stages = flatten(self.stages)
         return f"<{self.__class__.__name__} (name={self.name!r}, stages={stages})>"
+
+    def _run_in_background(
+        self,
+        coro: Coroutine[Any, Any, Any],
+        description: str,
+    ) -> asyncio.Task:
+        """Runs a coroutine without waiting for it, and reports if it fails.
+
+        A failure does not fail the macro, unless the returned task is awaited. The
+        macro and its command can be done by the time the task fails, so the warning
+        is output by the actor.
+
+        """
+
+        actor = self.actor
+
+        def done(task: asyncio.Task):
+            self._background_tasks.discard(task)
+            if not task.cancelled() and (error := task.exception()):
+                actor.write("w", error=f"{description} failed: {error}")
+
+        # The event loop only keeps weak references to the tasks.
+        task = asyncio.create_task(coro)
+        self._background_tasks.add(task)
+        task.add_done_callback(done)
+
+        return task
 
     def _reset_internal(self, **opts):
         """Internal reset method that can be overridden by the subclasses."""

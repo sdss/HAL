@@ -248,3 +248,14 @@ async def test_expose_helper_decrease_after_started(expose_helper: ExposeHelper)
         boss_expected=boss_expected,
         apogee_expected=apogee_expected,
     )
+
+
+async def test_observatory(lco_actor, lco_command, monkeypatch):
+    """Uses the observatory of the actor, not the environment variable."""
+
+    monkeypatch.setenv("OBSERVATORY", "APO")
+
+    macro = lco_actor.helpers.macros["expose"]
+    macro.reset(lco_command)
+
+    assert macro.expose_helper.observatory == "LCO"

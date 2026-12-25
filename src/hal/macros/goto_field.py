@@ -82,12 +82,13 @@ class _GotoFieldBaseMacro(Macro):
 
         # Ensure the APOGEE shutter is closed but don't wait for it.
         if "apogee" in self.actor.config["enabled_instruments"]:
-            asyncio.create_task(
+            self._run_in_background(
                 self.helpers.apogee.shutter(
                     self.command,
                     open=False,
                     shutter="apogee",
-                )
+                ),
+                "Closing the APOGEE shutter",
             )
 
         # Reset cherno offsets.
@@ -226,7 +227,10 @@ class _GotoFieldBaseMacro(Macro):
         )
 
         ff_lamp = "ff" if self.observatory == "APO" else "TCS_FF"
-        asyncio.create_task(self.helpers.lamps.turn_lamp(self.command, ff_lamp, False))
+        self._run_in_background(
+            self.helpers.lamps.turn_lamp(self.command, ff_lamp, False),
+            f"Turning off {ff_lamp} lamp",
+        )
 
     async def boss_hartmann(self):
         """Takes the hartmann sequence."""
@@ -481,11 +485,11 @@ class GotoFieldAPOMacro(_GotoFieldBaseMacro):
             )
         else:
             if self.config["fixed_altaz"]:
-                self.command.info("Slewing to field with fixed rotator angle.")
+                self.command.info("Slewing to field with fixed alt/az/rot position.")
                 track_command = f"track {az}, {alt} mount /rota={rot} /rottype=mount"
 
             else:
-                self.command.info("Slewing to field with fixed alt/az/rot position.")
+                self.command.info("Slewing to field with fixed rotator angle.")
                 track_command = f"track {ra}, {dec} icrs /rota={rot} /rottype=mount"
 
             slew_result = await self.helpers.tcc.do_slew(
@@ -547,9 +551,11 @@ class GotoFieldAPOMacro(_GotoFieldBaseMacro):
                 command_off = True
 
         if command_off:
-            task = asyncio.create_task(self.helpers.lamps.all_off(self.command))
+            all_off = self.helpers.lamps.all_off(self.command)
             if wait:
-                await task
+                await all_off
+            else:
+                self._run_in_background(all_off, "Turning off the lamps")
 
     async def _ensure_lamps(self, mode: str):
         """Ensures the lamps for flats/arcs/hartmann are on."""
@@ -557,7 +563,7 @@ class GotoFieldAPOMacro(_GotoFieldBaseMacro):
         assert isinstance(self.helpers.lamps, LampsHelperAPO)
 
         # Make sure FFS are closed.
-        close_ffs = asyncio.create_task(self._close_ffs())
+        close_ffs = self._run_in_background(self._close_ffs(), "Closing the FFS")
 
         # Check lamps. Depending on the other stages HgCd may be on but Ne not. Loop
         # over each on of the lamps and if it's not on, turn it on. If any of them is
@@ -584,13 +590,14 @@ class GotoFieldAPOMacro(_GotoFieldBaseMacro):
             for lamp in ["HgCd", "Ne"]:
                 if lamp_status[lamp][0] is False:
                     self.command.warning(f"Turning {lamp} lamp on.")
-                    asyncio.create_task(
+                    self._run_in_background(
                         self.helpers.lamps.turn_lamp(
                             self.command,
                             [lamp],
                             True,
                             turn_off_others=False,
-                        )
+                        ),
+                        f"Turning on {lamp} lamp",
                     )
 
                     # For hartmann we don't need to wait until the lamps have fully
@@ -663,7 +670,7 @@ class GotoFieldAPOMacro(_GotoFieldBaseMacro):
             if wait:
                 await task
             else:
-                asyncio.create_task(task)
+                self._run_in_background(task, "Closing the FFS")
 
     async def _guide_preconditions(self, stage: str):
         """Run guide preconditions."""
@@ -725,9 +732,11 @@ class GotoFieldLCOMacro(_GotoFieldBaseMacro):
     async def _all_lamps_off(self, wait: bool = True):
         """Turns all the lamps off."""
 
-        task = asyncio.create_task(self.helpers.lamps.all_off(self.command))
+        all_off = self.helpers.lamps.all_off(self.command)
         if wait:
-            await task
+            await all_off
+        else:
+            self._run_in_background(all_off, "Turning off the lamps")
 
     async def _ensure_lamps(self, mode: str):
         """Makes sure the lamps are configured properly."""

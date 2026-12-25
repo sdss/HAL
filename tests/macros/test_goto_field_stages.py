@@ -231,6 +231,30 @@ async def test_slew_apo(apo, apo_macro, opts, expected):
     assert apo.sent.to("tcc") == [expected.removeprefix("tcc "), "axis stop rot"]
 
 
+@pytest.mark.parametrize(
+    "fixed_altaz,message",
+    [(True, "fixed alt/az/rot position"), (False, "fixed rotator angle")],
+)
+async def test_slew_apo_fixed_message(apo, apo_macro, fixed_altaz, message):
+    opts = {"fixed_rot": True, "fixed_altaz": fixed_altaz}
+    assert await _run(apo, apo_macro, ["slew"], **opts) is True
+    assert f"Slewing to field with {message}." in apo.actor.mock_replies
+
+
+async def test_background_task_fails(apo, apo_macro):
+    """The macro does not wait for the shutter, but reports if it fails."""
+
+    apo.set("apogee", "shutterLimitSwitch", True, False)
+    apo.sent.fail("apogee shutter close")
+
+    assert await _run(apo, apo_macro, ["slew"]) is True
+    await apo.clock.settle()
+
+    error = "Closing the APOGEE shutter failed: Command 'apogee shutter close' failed."
+    assert any(error in message for message in apo.messages("error"))
+    assert len(apo_macro._background_tasks) == 0
+
+
 async def test_slew_apo_fails(apo, apo_macro, mocker):
     apo.set("tcc", "azStat", 0.0, 0.0, 0.0, 1)
     assert await _run(apo, apo_macro, ["slew"]) is False

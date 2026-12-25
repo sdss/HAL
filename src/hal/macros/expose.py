@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 from contextlib import suppress
 from dataclasses import dataclass
 from time import time
@@ -73,7 +72,8 @@ class ExposeHelper:
     def __init__(self, macro: ExposeMacro, **opts):
         self.macro = macro
 
-        self.observatory = os.environ.get("OBSERVATORY", "APO").upper()
+        actor = macro.command.actor
+        self.observatory = actor.observatory.upper() if actor else "APO"
 
         # Currently running exposure.
         self.n_apogee = 0
