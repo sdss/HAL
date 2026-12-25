@@ -7,6 +7,10 @@
 * [#64](https://github.com/sdss/hal/pull/64):
   * Fix `goto-field` failing without `--auto` or `--stages`. It now runs all the stages.
   * Prevent `expose` from running after failing because `goto-field` has not reached the `acquire` or `guide` stage.
+* [#65](https://github.com/sdss/hal/pull/65):
+  * Commands sent directly by the macros now respect the bypasses. For example, `goto-field` does not run the FVC loop if `jaeger` is bypassed.
+  * The cleanup of `goto-field` at APO now turns off lamps that have been commanded on but are not on yet.
+  * At APO, lamps are not considered warmed up until they have been on for the full warm-up time. Previously, the time since they were turned off could be used.
 
 ### 💥 Breaking changes
 

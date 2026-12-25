@@ -90,7 +90,9 @@ class LampsHelperAPO(HALHelper):
                     lamp_state = False
 
                 elapsed = time.time() - last_seen
-                warmed = (elapsed >= self.WARMUP[lamp]) if bool(commanded_on) else False
+                # Until the lamp is on, elapsed refers to the previous change of state.
+                is_on = bool(commanded_on) and lamp_state
+                warmed = is_on and elapsed >= self.WARMUP[lamp]
                 state[lamp] = (bool(commanded_on), lamp_state, elapsed, warmed)
 
         return state
@@ -183,7 +185,9 @@ class LampsHelperAPO(HALHelper):
                 if new_status[lamp][1] is state:
                     done_lamps[i] = True
 
-                if state is True:
+                # Do not check the warm-up until the lamp is on. Before that the elapsed
+                # time refers to the previous change of state.
+                if state is True and done_lamps[i]:
                     # Index 2 is the elapsed time since it was completely on/off.
                     elapsed = new_status[lamp][2]
                     if elapsed >= self.WARMUP[lamp]:

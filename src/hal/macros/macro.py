@@ -558,6 +558,9 @@ class Macro:
     ):
         """Sends a command to an actor. Raises `.MacroError` if it fails.
 
+        If the actor is bypassed, the command is not sent and a fake, successful
+        command without replies is returned.
+
         Parameters
         ----------
         target
@@ -573,6 +576,13 @@ class Macro:
 
         if not isinstance(self.command, Command):
             raise MacroError("A command is required to use send_command().")
+
+        bypasses = self.command.actor.helpers.bypasses
+        if target in bypasses or "all" in bypasses:
+            self.command.warning(f"Bypassing command '{target} {command_string}'")
+            bypassed = Command()
+            bypassed.set_status(CommandStatus.DONE)
+            return bypassed
 
         command = await self.command.send_command(target, command_string, **kwargs)
 

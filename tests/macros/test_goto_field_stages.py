@@ -356,6 +356,16 @@ async def test_hartmann_residuals(observatory, macro):
     assert "Please adjust the blue ring" in observatory.messages("error")[-1]
 
 
+async def test_arc_lamps_not_on_yet(apo, apo_macro):
+    """Waits the full warm-up time if a lamp is commanded on but is not on yet."""
+
+    apo.set_lamp("Ne", True, elapsed=1000)
+    apo.set_lamp("HgCd", True, on=False, elapsed=1000)
+
+    await apo_macro._ensure_lamps("arcs")
+    assert max(apo.clock.sleeps) == apo.actor.helpers.lamps.WARMUP["HgCd"]
+
+
 async def test_lamps_stage_without_calibrations(apo, apo_macro):
     apo_macro.reset(apo.command, ["lamps"])
     await apo_macro.lamps()
@@ -457,12 +467,6 @@ async def test_cleanup_cancels_lamps_task(apo, apo_macro):
     assert apo_macro._lamps_task.cancelled()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: lamps that have been commanded on but are not fully on yet are not "
-    "turned off during the cleanup.",
-)
 async def test_cleanup_turns_off_lamps_turning_on(apo, apo_macro):
     apo.set_lamp("HgCd", True, on=False)
 

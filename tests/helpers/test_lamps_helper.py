@@ -38,6 +38,16 @@ async def test_list_status(apo, lamps):
     assert status["Ne"][:2] == (True, False)
 
 
+async def test_list_status_not_on_yet(apo, lamps):
+    """A lamp that is not on is not warmed up, even if it changed a long time ago."""
+
+    apo.set_lamp("HgCd", True, on=False, elapsed=1000)
+
+    status = lamps.list_status()
+    assert status["HgCd"][:2] == (True, False)
+    assert status["HgCd"][3] is False
+
+
 async def test_list_status_unknown(apo, lamps):
     apo.set("mcp", "NeLamp", None, None, None, None)
     with pytest.raises(HALError, match="Failed getting NeLamp"):
@@ -115,12 +125,6 @@ async def test_all_off_already_off(apo, lamps):
     assert apo.sent == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: if the lamp status has not been updated when the command to turn it "
-    "on finishes, the lamp is considered warmed up as soon as it turns on.",
-)
 async def test_turn_lamp_on_delayed_status(apo, lamps):
     # The lamp has been off for a long time. The status is updated after 3 seconds.
     apo.sent.on("mcp hgcd_on", lambda: None)

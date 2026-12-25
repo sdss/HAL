@@ -376,19 +376,22 @@ async def test_send_command_no_command(concurrent_macro):
         await _send_command(concurrent_macro, "mcp", "ff.on")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: Macro.send_command() ignores the bypasses. For example, goto-field "
-    "still moves the robots if jaeger is bypassed.",
-)
-async def test_send_command_bypassed(concurrent_macro, command, mocker):
+@pytest.mark.parametrize("bypass", ["jaeger", "all"])
+async def test_send_command_bypassed(concurrent_macro, command, mocker, bypass: str):
     result = Command()
     result.set_status(CommandStatus.DONE)
     send_command = mocker.AsyncMock(return_value=result)
     mocker.patch.object(command, "send_command", new=send_command)
 
-    command.actor.helpers.bypasses.add("jaeger")
-    await _send_command(concurrent_macro, "jaeger", "configuration execute")
+    command.actor.helpers.bypasses.add(bypass)
+    cmd = await _send_command(concurrent_macro, "jaeger", "configuration execute")
 
+    assert cmd.status.did_succeed
     send_command.assert_not_called()
+    assert (
+        "Bypassing command 'jaeger configuration execute'" in command.actor.mock_replies
+    )
+
+    # Other actors are only bypassed with "all".
+    await _send_command(concurrent_macro, "cherno", "offset")
+    assert send_command.call_count == (0 if bypass == "all" else 1)
