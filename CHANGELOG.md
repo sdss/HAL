@@ -19,6 +19,7 @@
   * The auto-pilot only exposes the instruments in `enabled_instruments`.
   * Cancelling `expose` while the auto-pilot is exposing now also stops the auto-pilot.
   * An unknown guider status is not considered guiding, so `goto-field` does not skip the `acquire` and `guide` stages.
+* [#68](https://github.com/sdss/hal/pull/68): Skip the `reconfigure` stage of `goto-field`, with a warning, if `jaeger` is bypassed. Previously, the stage failed.
 
 ### 💥 Breaking changes
 

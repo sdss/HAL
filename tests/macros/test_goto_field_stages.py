@@ -156,6 +156,21 @@ async def test_reconfigure_not_folded(observatory, macro):
     ]
 
 
+@pytest.mark.parametrize("bypass", ["jaeger", "all"])
+async def test_reconfigure_bypassed(observatory, macro, bypass):
+    """The robots are not moved and the macro continues with the next stages."""
+
+    observatory.actor.helpers.bypasses.add(bypass)
+
+    assert await _run(observatory, macro, ["slew", "reconfigure", "guide"]) is True
+    assert observatory.sent.to("jaeger") == []
+    assert any(cmd.startswith("cherno guide") for cmd in observatory.sent)
+    assert (
+        "jaeger is bypassed. Not reconfiguring the FPS array."
+        in observatory.actor.mock_replies
+    )
+
+
 @pytest.mark.parametrize("unwind_fails", [True, False])
 async def test_reconfigure_reverse_fails(apo, apo_macro, unwind_fails):
     apo.sent.fail("jaeger configuration reverse")

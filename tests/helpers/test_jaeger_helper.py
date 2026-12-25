@@ -201,15 +201,12 @@ async def test_is_folded(apo, jaeger):
     assert await jaeger.is_folded(apo.command) is False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KeyError,
-    reason="BUG: is_folded() fails if jaeger is bypassed (there are no replies).",
-)
 async def test_is_folded_bypassed(apo, jaeger):
     # This is what _send_command() returns if the helper is bypassed.
     apo.sent.reply("jaeger unwind --status")
-    await jaeger.is_folded(apo.command)
+
+    with pytest.raises(HALError, match="Cannot determine if the FPS is folded"):
+        await jaeger.is_folded(apo.command)
 
 
 @pytest.mark.parametrize(
