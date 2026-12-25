@@ -113,6 +113,29 @@ async def test_single_instrument(apo, apo_macro, stage):
     assert bool(apo.sent.to("apogee")) is (stage == "expose_apogee")
 
 
+async def test_shutter_reported_closed(apo, apo_macro):
+    """The cleanup commands the shutter even if it is reported as closed."""
+
+    apo.set("apogee", "shutterLimitSwitch", False, True)
+
+    assert await apo_macro.run() is True
+    assert "apogee shutter open" in apo.sent
+    assert apo.sent[-1] == "apogee shutter close"
+
+
+async def test_boss_reading_lco(lco):
+    """The macro fails before doing anything if BOSS is still reading."""
+
+    macro = lco.actor.helpers.macros["expose"]
+    macro.reset(lco.command, count_boss=1, count_apogee=1)
+    lco.set("yao", "sp2_status_names", "READING")
+
+    assert await macro.run() is False
+    assert "BOSS is already exposing." in lco.messages("error")[0]
+    assert lco.sent == []
+    assert "BOSS is reading." in lco.actor.mock_replies
+
+
 async def test_exposure_fails(apo, apo_macro):
     apo.sent.fail("boss exposure")
 

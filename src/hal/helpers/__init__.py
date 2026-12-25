@@ -13,6 +13,7 @@ import asyncio
 from typing import TYPE_CHECKING, cast
 
 from clu import Command, CommandStatus
+from sdsstools.utils import cancel_task
 
 from hal import config
 from hal.exceptions import HALError
@@ -84,6 +85,21 @@ class SpectrographHelper(HALHelper):
             return 0.0
 
         return self._exposure_time_remaining
+
+    def _start_timer(self, exp_time: float):
+        """Starts tracking the exposure time remaining."""
+
+        self._exposure_time_remaining = exp_time
+        self._exposure_time_remaining_timer = asyncio.create_task(self._timer())
+
+    async def _stop_timer(self):
+        """Stops tracking the exposure time remaining."""
+
+        await cancel_task(self._exposure_time_remaining_timer)
+
+        # If the timer is cancelled before it starts, it does not reset these.
+        self._exposure_time_remaining_timer = None
+        self._exposure_time_remaining = 0.0
 
     async def _timer(self):
         """Updates the exposure time remaining."""

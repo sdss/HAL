@@ -26,6 +26,11 @@
   * Macros now fail if the cleanup fails, or if they fail when no stage is active.
   * Cancel the task that preloads the next design if the auto-pilot fails.
   * Losing the connection to the database while recording the overheads does not fail the macro.
+* [#70](https://github.com/sdss/hal/pull/70):
+  * BOSS exposures taken without readout can now be read, also at LCO.
+  * Stop tracking the exposure time remaining if a BOSS exposure or an APOGEE dither pair fails.
+  * At LCO, BOSS reading is no longer reported as exposing, and idle or exposing is no longer reported as reading. `abort-exposures` does not abort BOSS while it is reading.
+  * Do not command the APOGEE shutters if they are already in position, except when closing the cold shutter after exposing or aborting.
 
 ### 💥 Breaking changes
 

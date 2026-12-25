@@ -68,8 +68,8 @@ class APOGEEDomeFlatMacro(Macro):
 
         apogee = self.command.actor.helpers.apogee
 
-        if not await apogee.shutter(self.command, True):
-            raise MacroError("Failed opening APOGEE shutter.")
+        # Raises an error if it fails. Does nothing if the shutter is already open.
+        await apogee.shutter(self.command, True)
 
     async def expose(self):
         """Takes the dome flat. Turns on the FFS after the fourth read."""
@@ -127,8 +127,8 @@ class APOGEEDomeFlatMacro(Macro):
         except AssertionError:
             pass
 
-        if not await apogee.shutter(self.command, False):
-            self.command.error("Failed closing APOGEE shutter.")
+        # Always command the shutter, even if it is reported as closed.
+        await apogee.shutter(self.command, False, force=True)
 
         if self.__ffs_initial_state == "open":
             self.command.info("Reopening FFS.")

@@ -58,17 +58,19 @@ async def test_shutter_lco_does_not_command_cold_shutter(lco):
     assert lco.sent == ["apogeefpi open"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: the shutter is commanded even if it is already in position.",
-)
-async def test_shutter_already_in_position(apo, apogee):
-    apo.set("apogee", "shutterLimitSwitch", True, False)
-    assert apogee.get_shutter_position() is True
+@pytest.mark.parametrize("is_open", [True, False])
+async def test_shutter_already_in_position(apo, apogee, is_open):
+    apo.set("apogee", "shutterLimitSwitch", is_open, not is_open)
+    assert apogee.get_shutter_position() is is_open
 
-    await apogee.shutter(apo.command, open=True)
+    assert await apogee.shutter(apo.command, open=is_open) is None
     assert apo.sent == []
+
+    # The shutter is commanded with force=True or if it is in the other position.
+    await apogee.shutter(apo.command, open=is_open, force=True)
+    await apogee.shutter(apo.command, open=not is_open)
+    commands = ["apogee shutter open", "apogee shutter close"]
+    assert apo.sent == (commands if is_open else commands[::-1])
 
 
 @pytest.mark.parametrize(
@@ -182,6 +184,28 @@ async def test_expose_dither_pair_fails(apo, apogee):
     apo.set("apogee", "ditherPosition", None, None)
     with pytest.raises(HALError, match="Cannot determine current APOGEE dither"):
         await apogee.expose_dither_pair(apo.command, 10)
+
+
+async def test_expose_dither_pair_fails_stops_timer(apo, apogee):
+    apo.sent.fail("apogee expose")
+    with pytest.raises(HALError):
+        await apogee.expose_dither_pair(apo.command, 1000)
+
+    timer = apogee._exposure_time_remaining_timer
+    assert timer is None or timer.done()
+
+    apo.set("apogee", "exposureState", "Exposing", "science", 1, "file")
+    assert apogee.exposure_time_remaining == 0
+
+
+async def test_abort_shutter_closed(apo, apogee):
+    """Aborting commands the shutter even if it is reported as closed."""
+
+    apo.set("apogee", "shutterLimitSwitch", False, True)
+    apo.set("apogee", "exposureState", "Exposing", "science", 1, "file")
+
+    assert await apogee.abort(apo.command) is True
+    assert apo.sent[-1] == "apogee shutter close"
 
 
 async def test_abort(apo, apogee):

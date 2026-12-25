@@ -8,12 +8,9 @@
 
 from __future__ import annotations
 
-import asyncio
 import enum
 
 from typing import TYPE_CHECKING
-
-from sdsstools.utils import cancel_task
 
 from hal import config
 from hal.exceptions import HALError
@@ -71,7 +68,7 @@ class APOGEEHelper(SpectrographHelper):
 
         if force is False:
             current_position = self.get_shutter_position(shutter)
-            if current_position is None and current_position == open:
+            if current_position is not None and current_position == open:
                 return None
 
         if shutter == "apogee":
@@ -289,18 +286,18 @@ class APOGEEHelper(SpectrographHelper):
             if dither_sequence not in ["AB", "BA", "AA", "BB"]:
                 raise HALError(f"Invalid dither sequence {dither_sequence}.")
 
-        self._exposure_time_remaining = exp_time * len(dither_sequence)
-        self._exposure_time_remaining_timer = asyncio.create_task(self._timer())
+        self._start_timer(exp_time * len(dither_sequence))
 
-        for dither_position in dither_sequence:
-            await self.expose(
-                command,
-                exp_time,
-                exp_type=exp_type,
-                dither_position=dither_position,
-            )
-
-        await cancel_task(self._exposure_time_remaining_timer)
+        try:
+            for dither_position in dither_sequence:
+                await self.expose(
+                    command,
+                    exp_time,
+                    exp_type=exp_type,
+                    dither_position=dither_position,
+                )
+        finally:
+            await self._stop_timer()
 
     async def abort(self, command: HALCommandType):
         """Aborts the ongoing exposure."""
@@ -309,7 +306,9 @@ class APOGEEHelper(SpectrographHelper):
             return True
 
         await self._send_command(command, "apogee", "expose stop", time_limit=60)
-        await self.shutter(command, open=False, shutter="apogee")
+
+        # Always command the shutter, even if it is reported as closed.
+        await self.shutter(command, open=False, shutter="apogee", force=True)
 
         return True
 
