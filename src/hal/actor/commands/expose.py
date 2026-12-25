@@ -59,6 +59,7 @@ def check_if_can_run_macro(command: HALCommandType):
             "The goto-field macro is running but has not "
             "reached the acquire or guide stage."
         )
+        return False
 
     return True
 

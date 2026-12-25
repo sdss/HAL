@@ -304,12 +304,6 @@ async def test_command_expose_hge_design(
     assert macro.expose_helper.apogee_exps[0].exptime == 742
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: the command fails but the expose macro runs anyway, because "
-    "check_if_can_run_macro() returns True.",
-)
 async def test_command_expose_goto_field_does_not_expose(
     actor: HALActor,
     mocker: MockerFixture,
