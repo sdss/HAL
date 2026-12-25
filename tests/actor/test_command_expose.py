@@ -131,12 +131,15 @@ async def test_command_expose_count_apogee_boss(actor: HALActor, macro):
     assert macro.expose_helper.apogee_exps[0].exptime == 900
 
 
+@pytest.mark.parametrize("instrument", ["boss", "apogee"])
 @pytest.mark.parametrize("options", ["", " --no-pairs", " -b 400", " -a 500"])
-async def test_command_expose_count_boss(actor: HALActor, macro, options: str):
-    """With only --count-boss the exposures are the same as with --count."""
+async def test_command_expose_count_one(
+    actor: HALActor, macro, instrument: str, options: str
+):
+    """With only one of the counts the exposures are the same as with --count."""
 
     exposures = []
-    for count in ["--count 3", "--count-boss 3"]:
+    for count in ["--count 3", f"--count-{instrument} 3"]:
         cmd = await actor.invoke_mock_command(f"expose {count}{options}")
         assert cmd.status.did_succeed
 
@@ -154,18 +157,23 @@ async def test_command_expose_count_boss(actor: HALActor, macro, options: str):
     assert len(exposures[1][1]) == (3 if "no-pairs" in options else 6)
 
 
-async def test_command_expose_count_boss_no_apogee(actor: HALActor, macro):
-    await actor.invoke_mock_command("expose --count-boss 3 -A")
+@pytest.mark.parametrize(
+    "options,n_boss,n_apogee",
+    [
+        ("--count-boss 3 --no-apogee", 3, 0),
+        ("--count-boss 3 --count-apogee 0", 3, 0),
+        ("--count-apogee 3 --no-boss", 0, 6),
+        ("--count-apogee 3 --count-boss 0", 0, 6),
+    ],
+)
+async def test_command_expose_count_one_instrument(
+    actor: HALActor, macro, options: str, n_boss: int, n_apogee: int
+):
+    cmd = await actor.invoke_mock_command(f"expose {options}")
+    assert cmd.status.did_succeed
 
-    assert len(macro.expose_helper.boss_exps) == 3
-    assert len(macro.expose_helper.apogee_exps) == 0
-
-
-async def test_command_expose_count_boss_zero_apogee(actor: HALActor, macro):
-    await actor.invoke_mock_command("expose --count-boss 3 --count-apogee 0")
-
-    assert len(macro.expose_helper.boss_exps) == 3
-    assert len(macro.expose_helper.apogee_exps) == 0
+    assert len(macro.expose_helper.boss_exps) == n_boss
+    assert len(macro.expose_helper.apogee_exps) == n_apogee
 
 
 async def test_command_expose_fails_exposure_time(actor: HALActor, macro):
@@ -233,7 +241,7 @@ async def test_command_expose_with_run(actor: HALActor, mock_run):
     assert helpers.apogee.expose.call_count == 4
 
 
-@pytest.mark.parametrize("count", ["-c 2", "--count-boss 2"])
+@pytest.mark.parametrize("count", ["-c 2", "--count-boss 2", "--count-apogee 2"])
 async def test_command_expose_modify(actor: HALActor, mock_run, mocker, count: str):
     started = asyncio.Event()
     release = asyncio.Event()
@@ -363,12 +371,6 @@ async def test_command_expose_goto_field_does_not_expose(
     macro.run.assert_not_called()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: raises a KeyError if goto-field is running without the acquire and "
-    "guide stages.",
-)
 async def test_command_expose_goto_field_without_acquire(actor: HALActor, macro):
     goto = actor.helpers.macros["goto_field"]
     goto.reset(Command(actor=actor), ["slew"])

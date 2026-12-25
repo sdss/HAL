@@ -410,11 +410,9 @@ class APOGEEGangHelper:
         return ok
 
     def at_cartridge(self):
-        """Returns True if the gang connector is at the cartridge."""
+        """Returns True if the gang connector is at the cartridge (the FPS)."""
 
-        pos = self.get_position()
-        ok = (pos == APOGEEGang.DISCONNECTED_FPI) or (pos == APOGEEGang.AT_FPS_FPI)
-        return ok
+        return self.get_position() == APOGEEGang.AT_FPS_FPI
 
 
 class APOGEEGang(enum.Flag):

@@ -32,13 +32,13 @@ async def test_bypass_invalid(actor, verb):
     assert actor.helpers.bypasses == set()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: the spectrographs cannot be bypassed because only the direct "
-    "subclasses of HALHelper are available.",
-)
 @pytest.mark.parametrize("name", ["apogee", "boss"])
 async def test_bypass_spectrographs(actor, name):
     cmd = await actor.invoke_mock_command(f"bypass enable {name}")
     assert cmd.status.did_succeed
+    assert getattr(actor.helpers, name).bypassed
+
+
+async def test_available_bypasses(actor):
+    names = ["all", "apogee", "boss", "cherno", "ffs", "jaeger", "lamps", "tcc"]
+    assert sorted(actor.helpers._available_bypasses) == names

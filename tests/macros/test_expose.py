@@ -70,6 +70,7 @@ async def test_expose(observatory, macro):
         ),
         ("boss", "exposureState", ["INTEGRATING", 1.0, 1.0], "BOSS is already"),
         ("mcp", "apogeeGang", ["4"], "gang connector is not at the cart"),
+        ("mcp", "apogeeGang", ["17"], "gang connector is not at the cart"),
         ("mcp", "neLampCommandedOn", [True], "Some lamps are on"),
     ],
 )

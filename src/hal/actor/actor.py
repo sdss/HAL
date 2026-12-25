@@ -71,12 +71,12 @@ class ActorHelpers:
             BOSSHelper,
             ChernoHelper,
             FFSHelper,
-            HALHelper,
             JaegerHelper,
             LampsHelperAPO,
             LampsHelperLCO,
             Scripts,
             TCCHelper,
+            get_helper_names,
         )
         from hal.macros import all_macros
 
@@ -98,12 +98,7 @@ class ActorHelpers:
             self.tcc = None
 
         self.bypasses: set[str] = set(actor.config["bypasses"])
-        self._available_bypasses = ["all"]
-        self._available_bypasses += [
-            helper.name
-            for helper in HALHelper.__subclasses__()
-            if helper.name is not None
-        ]
+        self._available_bypasses = ["all", *get_helper_names()]
 
         self.scripts = Scripts(actor, actor.config["scripts"][self.observatory])
 

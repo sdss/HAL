@@ -289,6 +289,7 @@ async def test_abort(apo, apogee):
         ("0", APOGEEGang.UNKNWON, False, False),
         ("1", APOGEEGang.DISCONNECTED, False, False),
         ("4", APOGEEGang.AT_PODIUM, True, False),
+        ("17", APOGEEGang.DISCONNECTED_FPI, False, False),
         ("18", APOGEEGang.AT_FPS_FPI, False, True),
         ("20", APOGEEGang.AT_PODIUM_SPARSE, True, False),
         ("36", APOGEEGang.AT_PODIUM_ONEM, True, False),

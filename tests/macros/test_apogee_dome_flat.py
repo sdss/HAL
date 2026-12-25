@@ -156,12 +156,6 @@ async def test_flash_lamps_fails(apo, macro, mocker):
         await macro._flash_lamps(key)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: the initial state of the FFS is not reset. If the macro fails before "
-    "checking it, the cleanup may open the FFS using the state of a previous run.",
-)
 async def test_ffs_state_is_reset(apo, macro):
     apo.set_ffs("10")
     await macro.run()

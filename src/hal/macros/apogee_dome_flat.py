@@ -37,6 +37,11 @@ class APOGEEDomeFlatMacro(Macro):
 
     __ffs_initial_state: str | None = None
 
+    def _reset_internal(self, **opts):
+        """Forget the state of the FFS in the previous run."""
+
+        self.__ffs_initial_state = None
+
     async def gang_at_cart(self):
         """Checks that the gang connected is at the cart."""
 

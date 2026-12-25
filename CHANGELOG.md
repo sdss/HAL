@@ -53,6 +53,12 @@
   * Fix the definition of `additionalProperties` in the actor schema.
   * If `expose` is cancelled or fails while APOGEE is exposing, the APOGEE shutter is closed when the exposure finishes and not immediately.
   * `expose --count-boss N` without `--count-apogee` takes one APOGEE dither pair for each BOSS exposure, as `--count N`. Previously, it did not take any APOGEE exposures.
+* [#75](https://github.com/sdss/hal/pull/75):
+  * `expose` reports that `goto-field` is running, instead of failing with a `KeyError`, if `goto-field` runs without the `acquire` and `guide` stages.
+  * The cleanup of the APOGEE dome flat does not reopen the FFS because of their state in a previous run.
+  * `apogee` and `boss` can now be bypassed.
+  * The APOGEE gang connector is not considered at the cartridge if the MCP reports `Disconnected w FPI`. `expose` and the APOGEE dome flat fail in that case.
+  * `expose --count-apogee N` without `--count-boss` takes the same number of BOSS exposures, as `--count N`. Previously, it did not take any BOSS exposures. Use `--no-boss` to expose only APOGEE.
 
 ### 💥 Breaking changes
 
