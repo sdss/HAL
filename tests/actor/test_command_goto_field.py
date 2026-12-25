@@ -81,17 +81,28 @@ async def test_goto_field_macro_running(apo, macro):
     macro.run.assert_not_called()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: goto-field fails with a TypeError if neither --auto nor --stages are "
-    "used, instead of running all the stages.",
-)
 async def test_goto_field_all_stages(apo, macro):
+    """All the stages run if neither --auto nor --stages are used."""
+
     cmd = await apo.actor.invoke_mock_command("goto-field")
 
     assert cmd.status.did_succeed
+    assert macro.stages == ["prepare", *macro.__STAGES__, "cleanup"]
     macro.run.assert_called_once()
+
+
+async def test_goto_field_with_hartmann(apo, macro):
+    """The Hartmann stage is added without modifying the original stages."""
+
+    configuration = apo.actor.helpers.jaeger.configuration
+    stages = configuration.get_goto_field_stages()
+    assert "boss_hartmann" not in stages
+
+    cmd = await apo.actor.invoke_mock_command("goto-field --auto --with-hartmann")
+
+    assert cmd.status.did_succeed
+    assert "boss_hartmann" in macro.flat_stages
+    assert configuration.get_goto_field_stages() == stages
 
 
 @pytest.mark.xfail(

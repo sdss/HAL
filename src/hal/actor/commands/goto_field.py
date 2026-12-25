@@ -79,7 +79,7 @@ __all__ = ["goto_field"]
 async def goto_field(
     command: HALCommandType,
     macro: Macro,
-    stages: list[StageType],
+    stages: list[StageType] | None,
     guider_time: float,
     auto: bool = False,
     fixed_rot: bool = False,
@@ -110,7 +110,8 @@ async def goto_field(
     if stages is not None and len(stages) == 0:
         return command.finish("No stages to run.")
 
-    stages = stages[:]  # Prevent modifying the original list.
+    if stages is not None:
+        stages = stages[:]  # Prevent modifying the original list.
 
     if with_hartmann and stages is not None and "boss_hartmann" not in stages:
         # Can be added at the end. Macro.reset() will order it.
