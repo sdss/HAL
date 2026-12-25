@@ -255,20 +255,38 @@ async def test_expose_fails_stops_timer(apo):
     assert timer is None or timer.done()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: nothing is reported if an asynchronous readout fails before readout() "
-    "is called, for example after the last exposure.",
-)
-async def test_async_readout_failure_is_reported(apo):
-    apo.sent.fail("boss exposure readout")
+@pytest.mark.parametrize("fails", [True, False])
+async def test_async_readout_failure_is_reported(observatory, fails):
+    boss = observatory.actor.helpers.boss
+    is_apo = observatory.actor.observatory == "APO"
+    readout = "boss exposure readout" if is_apo else "yao read"
+    if fails:
+        observatory.sent.fail(readout)
 
-    await apo.actor.helpers.boss.expose(apo.command, 10, read_async=True)
+    await boss.expose(observatory.command, 10, read_async=True)
+    for _ in range(20):
+        await observatory.clock.settle()
+    assert readout in observatory.sent
+    assert not boss.readout_pending
+
+    errors = observatory.messages("error")
+    assert len(errors) == int(fails)
+    if fails:
+        assert "BOSS readout failed" in errors[0]
+
+
+async def test_async_readout_cancelled(apo):
+    boss = apo.actor.helpers.boss
+    apo.sent.block("boss exposure readout")
+    await boss.expose(apo.command, 10, read_async=True)
+
+    task = asyncio.create_task(boss.readout(apo.command))
     await apo.clock.settle()
-    assert not apo.actor.helpers.boss.readout_pending
+    task.cancel()
+    await apo.clock.settle()
 
-    assert any(reply.flag in ["w", "e"] for reply in apo.actor.mock_replies)
+    assert not boss.readout_pending
+    assert apo.messages("error") == []
 
 
 async def test_abort(observatory):

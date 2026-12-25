@@ -306,7 +306,7 @@ class AutoPilotMacro(Macro):
     async def cleanup(self):
         """Cleans up after the auto pilot."""
 
-        if self.cancelled:
+        if self.cancelled or self.failed:
             await self._cancel_preload_task()
 
     def _auto_pilot_message(self, message: str, level: str = "i"):

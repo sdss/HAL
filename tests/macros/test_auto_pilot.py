@@ -464,12 +464,6 @@ async def test_expose_cancelled(observatory, macro):
     assert "jaeger configuration" not in " ".join(observatory.sent)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: the task that preloads the next design is not cancelled if the "
-    "auto-pilot fails, and stays running until the next time it exposes.",
-)
 async def test_failure_cancels_preload(observatory, macro):
     observatory.actor.helpers.jaeger.configuration.goto_complete = True
     observatory.set_guider(2)

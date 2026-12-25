@@ -181,6 +181,7 @@ class BOSSHelper(SpectrographHelper):
                     time_limit=25.0 + config["timeouts"]["boss_icc_readout"],
                 )
             )
+            self.__readout_task.add_done_callback(self._report_readout_failure)
             return
 
         self.__readout_pending = not readout
@@ -226,9 +227,21 @@ class BOSSHelper(SpectrographHelper):
                     time_limit=25.0 + config["timeouts"]["boss_yao_readout"],
                 )
             )
+            self.__readout_task.add_done_callback(self._report_readout_failure)
             return
 
         self.__readout_pending = not readout
+
+    def _report_readout_failure(self, task: asyncio.Task):
+        """Reports if an asynchronous readout has failed.
+
+        The readout may not be awaited, and the command that started it can be done by
+        the time it fails, so the error is output by the actor.
+
+        """
+
+        if not task.cancelled() and (error := task.exception()):
+            self.actor.write("e", error=f"BOSS readout failed: {error}")
 
     async def readout(self, command: HALCommandType):
         """Reads a pending readout."""

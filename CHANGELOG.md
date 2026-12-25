@@ -20,6 +20,12 @@
   * Cancelling `expose` while the auto-pilot is exposing now also stops the auto-pilot.
   * An unknown guider status is not considered guiding, so `goto-field` does not skip the `acquire` and `guide` stages.
 * [#68](https://github.com/sdss/hal/pull/68): Skip the `reconfigure` stage of `goto-field`, with a warning, if `jaeger` is bypassed. Previously, the stage failed.
+* [#69](https://github.com/sdss/hal/pull/69):
+  * Report when an asynchronous BOSS readout fails.
+  * Report when the guide loop fails to start or stops unexpectedly.
+  * Macros now fail if the cleanup fails, or if they fail when no stage is active.
+  * Cancel the task that preloads the next design if the auto-pilot fails.
+  * Losing the connection to the database while recording the overheads does not fail the macro.
 
 ### 💥 Breaking changes
 

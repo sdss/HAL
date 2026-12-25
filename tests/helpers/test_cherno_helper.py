@@ -119,15 +119,33 @@ async def test_stop_and_reset_offsets(apo, cherno):
     assert apo.sent == ["cherno stop", "cherno offset"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: guide() ignores the case in which the guide loop cannot be started.",
-)
-async def test_guide_failure_is_reported(apo, cherno):
-    apo.sent.fail("cherno guide")
+@pytest.mark.parametrize("method", ["guide", "acquire"])
+@pytest.mark.parametrize("fails", [True, False])
+async def test_guide_failure_is_reported(apo, cherno, method, fails):
+    """Failures are reported also when the command runs in the background."""
 
+    if fails:
+        apo.sent.fail(f"cherno {method}")
+
+    await getattr(cherno, method)(apo.command)
+    assert len(cherno._background_tasks) == 1
+
+    await apo.clock.settle()
+    assert len(cherno._background_tasks) == 0
+
+    errors = apo.messages("error")
+    assert len(errors) == int(fails)
+    if fails:
+        assert "Guider stopped unexpectedly" in errors[0]
+
+
+async def test_guide_background_cancelled(apo, cherno):
+    apo.sent.block("cherno guide")
     await cherno.guide(apo.command)
+
+    (task,) = cherno._background_tasks
+    await apo.clock.settle()
+    task.cancel()
     await apo.clock.settle()
 
-    assert any(reply.flag in ["w", "e"] for reply in apo.actor.mock_replies)
+    assert apo.messages("error") == []
