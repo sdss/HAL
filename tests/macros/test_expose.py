@@ -198,16 +198,47 @@ async def test_add_exposure_while_paused(apo, apo_macro):
     assert len([cmd for cmd in apo.sent if "itime" in cmd]) == 2
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: configurations are not marked as observed because the configuration "
-    "attribute of the macro is never set. After exposing manually the auto-pilot "
-    "observes the same design again.",
-)
 async def test_configuration_is_observed(apo, apo_macro):
     assert await apo_macro.run() is True
     assert apo.actor.helpers.jaeger.configuration.observed
+
+
+async def test_new_configuration_is_not_observed(apo, apo_macro):
+    """Marks the configuration that was exposed and not one loaded afterwards."""
+
+    jaeger = apo.actor.helpers.jaeger
+    exposed = jaeger.configuration
+
+    def load():
+        values = apo.configuration_loaded(200, 2000, 20)
+        apo.set("jaeger", "configuration_loaded", *values)
+
+    apo.sent.on("boss exposure science", load)
+
+    assert await apo_macro.run() is True
+    assert exposed.observed
+    assert jaeger.configuration.design_id == 2000
+    assert not jaeger.configuration.observed
+
+
+@pytest.mark.parametrize("reason", ["fails", "cancelled", "no_exposures"])
+async def test_configuration_is_not_observed(apo, apo_macro, reason):
+    if reason == "fails":
+        apo.sent.fail("boss exposure science")
+        assert await apo_macro.run() is False
+    elif reason == "no_exposures":
+        apo_macro.reset(apo.command, [])
+        assert await apo_macro.run() is True
+    else:
+        apo.sent.block("boss exposure science")
+        task = asyncio.create_task(apo_macro.run())
+        while not any("itime" in cmd for cmd in apo.sent):
+            await apo.clock.settle()
+        apo_macro.cancel()
+        await task
+        assert apo_macro.cancelled
+
+    assert not apo.actor.helpers.jaeger.configuration.observed
 
 
 async def test_etr(apo, apo_macro):

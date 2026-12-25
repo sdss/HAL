@@ -100,6 +100,7 @@ async def test_auto_pilot_expose_time(
     mocker.patch.object(expose_macro, "wait_until_complete", return_value=True)
 
     cherno_helper = mock_auto_pilot_macro.helpers.cherno
+    mocker.patch.object(cherno_helper, "is_guiding", return_value=True)
     mocker.patch.object(cherno_helper, "guiding_at_rms", return_value=True)
 
     conf_mock = mocker.patch.object(
@@ -121,6 +122,7 @@ async def test_auto_pilot_expose_time(
 
     reset_mock.assert_called_with(
         mocker.ANY,
+        ["expose_boss", "expose_apogee"],
         count_boss=1,
         count_apogee=1,
         boss_exptime=exptime,
@@ -404,23 +406,62 @@ async def test_schedule_preload_cancelled(observatory, macro):
     assert observatory.sent == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: the auto-pilot exposes instruments that are not in the "
-    "enabled_instruments option.",
-)
-async def test_enabled_instruments(observatory, macro, mocker):
+@pytest.mark.parametrize("enabled", [["boss"], ["apogee"], ["apogee", "boss"]])
+async def test_enabled_instruments(observatory, macro, mocker, enabled):
     observatory.set_guider(2)
     observatory.set_rms(1)
-    mocker.patch.dict(config, {"enabled_instruments": ["boss"]})
-    mocker.patch.dict(macro.actor.config, {"enabled_instruments": ["boss"]})
+    mocker.patch.dict(config, {"enabled_instruments": enabled})
 
     await macro.expose()
     await macro._cancel_preload_task()
 
-    exposures = [cmd for cmd in observatory.sent.to("apogee") if "expose" in cmd]
-    assert exposures == []
+    boss = "boss exposure science" if macro.observatory == "APO" else "yao expose"
+    assert any(cmd.startswith(boss) for cmd in observatory.sent) is ("boss" in enabled)
+
+    apogee = any(cmd.startswith("apogee expose") for cmd in observatory.sent)
+    assert apogee is ("apogee" in enabled)
+
+
+async def test_no_enabled_instruments(observatory, macro, mocker):
+    observatory.set_guider(2)
+    observatory.set_rms(1)
+    mocker.patch.dict(config, {"enabled_instruments": []})
+
+    with pytest.raises(MacroError, match="No instruments are enabled"):
+        await macro.expose()
+
+
+async def test_expose_cancelled(observatory, macro):
+    """Cancelling the expose macro stops the auto-pilot."""
+
+    actor = observatory.actor
+    configuration = actor.helpers.jaeger.configuration
+    configuration.goto_complete = True
+    observatory.set_guider(2)
+    observatory.set_rms(1)
+
+    is_apo = actor.observatory == "APO"
+    exposure = "boss exposure science" if is_apo else "yao expose"
+    observatory.sent.block(exposure)
+
+    # Prevent the next design from being preloaded, since the simulated time runs fast.
+    cmd = actor.invoke_mock_command("auto-pilot --preload-ahead=-1")
+    while not any(sent.startswith(exposure) for sent in observatory.sent):
+        await observatory.clock.settle()
+
+    stop_cmd = await actor.invoke_mock_command("expose --stop")
+    assert stop_cmd.status.did_succeed
+
+    await cmd
+    assert cmd.status.did_succeed
+    assert macro.cancelled
+    assert not macro.running
+
+    # The task to preload the next design is cancelled and there is only one exposure.
+    assert macro._preload_task is None
+    assert not configuration.observed
+    assert len([sent for sent in observatory.sent if sent.startswith(exposure)]) == 1
+    assert "jaeger configuration" not in " ".join(observatory.sent)
 
 
 @pytest.mark.xfail(

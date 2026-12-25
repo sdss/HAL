@@ -14,6 +14,11 @@
 * [#66](https://github.com/sdss/hal/pull/66):
   * The `--alt`, `--az`, and `--rot` options of `goto-field` were ignored. They now override the position in the configuration file.
   * Consecutive preloaded designs are not considered repeats of the same field if the database fails. Previously, the telescope was not slewed at LCO in this case.
+* [#67](https://github.com/sdss/hal/pull/67):
+  * Designs that have been exposed manually are marked as observed, and the auto-pilot does not observe them again.
+  * The auto-pilot only exposes the instruments in `enabled_instruments`.
+  * Cancelling `expose` while the auto-pilot is exposing now also stops the auto-pilot.
+  * An unknown guider status is not considered guiding, so `goto-field` does not skip the `acquire` and `guide` stages.
 
 ### 💥 Breaking changes
 

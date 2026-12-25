@@ -27,7 +27,7 @@ def cherno(apo):
         ("0xa", GuiderStatus.EXPOSING | GuiderStatus.CORRECTING, True),
         ("0x20", GuiderStatus.FAILED, False),
         ("0x40", GuiderStatus.WAITING, True),
-        ("0x0", GuiderStatus.UNKNOWN, True),
+        ("0x0", GuiderStatus.UNKNOWN, False),
     ],
 )
 async def test_guider_status(apo, cherno, value, status, is_guiding):
