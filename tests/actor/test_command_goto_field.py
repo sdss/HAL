@@ -105,16 +105,45 @@ async def test_goto_field_with_hartmann(apo, macro):
     assert configuration.get_goto_field_stages() == stages
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: --alt, --az, and --rot are ignored and the telescope is slewed to the "
-    "position in the configuration file.",
+@pytest.mark.parametrize(
+    "options,expected",
+    [
+        (
+            "--fixed-rot --fixed-altaz --alt 50 --az 100 --rot 20",
+            "track 100.0, 50.0 mount /rota=20.0 /rottype=mount",
+        ),
+        # Zero is a valid value. The others are read from the configuration file.
+        (
+            "--fixed-rot --fixed-altaz --az 0",
+            "track 0.0, 70 mount /rota=190 /rottype=mount",
+        ),
+        (
+            "--fixed-rot --rot 0 --alt 50 --az 100",
+            "track 10.0, 60.0 icrs /rota=0.0 /rottype=mount",
+        ),
+    ],
 )
-async def test_goto_field_fixed_position(apo):
-    cmd = await apo.actor.invoke_mock_command(
-        "goto-field -s slew --fixed-rot --fixed-altaz --alt 50 --az 100 --rot 20"
-    )
+async def test_goto_field_fixed_position(apo, options, expected):
+    cmd = await apo.actor.invoke_mock_command(f"goto-field -s slew {options}")
 
     assert cmd.status.did_succeed
-    assert "tcc track 100.0, 50.0 mount /rota=20.0 /rottype=mount" in apo.sent
+    assert apo.sent.to("tcc")[-2:] == [expected, "axis stop rot"]
+
+
+async def test_goto_field_fixed_position_is_reset(apo):
+    """The options only apply to one run."""
+
+    options = "-s slew --fixed-rot --fixed-altaz"
+    for overrides in [" --alt 50 --rot 20", ""]:
+        cmd = await apo.actor.invoke_mock_command(f"goto-field {options}{overrides}")
+        assert cmd.status.did_succeed
+
+        # Let the actor clear the command before sending the next one.
+        await apo.clock.settle()
+
+    assert apo.sent.to("tcc") == [
+        "track 121, 50.0 mount /rota=20.0 /rottype=mount",
+        "axis stop rot",
+        "track 121, 70 mount /rota=190 /rottype=mount",
+        "axis stop rot",
+    ]

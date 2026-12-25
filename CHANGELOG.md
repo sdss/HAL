@@ -11,6 +11,9 @@
   * Commands sent directly by the macros now respect the bypasses. For example, `goto-field` does not run the FVC loop if `jaeger` is bypassed.
   * The cleanup of `goto-field` at APO now turns off lamps that have been commanded on but are not on yet.
   * At APO, lamps are not considered warmed up until they have been on for the full warm-up time. Previously, the time since they were turned off could be used.
+* [#66](https://github.com/sdss/hal/pull/66):
+  * The `--alt`, `--az`, and `--rot` options of `goto-field` were ignored. They now override the position in the configuration file.
+  * Consecutive preloaded designs are not considered repeats of the same field if the database fails. Previously, the telescope was not slewed at LCO in this case.
 
 ### 💥 Breaking changes
 

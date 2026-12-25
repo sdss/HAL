@@ -63,7 +63,8 @@ __all__ = ["goto_field"]
 @click.option(
     "--rot",
     type=float,
-    help="The fixed rotator angle to which to slew for the FVC loop.",
+    help="The fixed rotator angle to which to slew for the FVC loop. "
+    "Requires --fixed-rot to take effect.",
 )
 @click.option(
     "--keep-offsets/--no-keep-offsets",

@@ -167,24 +167,31 @@ async def test_preload_cleared(apo, jaeger):
     assert jaeger.preloaded is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: if the database fails, consecutive preloaded designs are considered "
-    "repeats of the same field, because the field_id of both is None. At LCO the "
-    "telescope is not slewed for repeat fields.",
+@pytest.mark.parametrize(
+    "field_ids,is_repeat",
+    [((1, 2), False), ((1, 1), True), ((None, None), False), ((1, None), False)],
 )
-async def test_unknown_field_is_not_repeat(lco, mock_targetdb):
+async def test_preloaded_unknown_field(lco, mock_targetdb, field_ids, is_repeat):
+    """If the database fails uses the field reported by jaeger.
+
+    At LCO the telescope is not slewed for repeat fields.
+
+    """
+
     jaeger = lco.actor.helpers.jaeger
     mock_targetdb.Design.get_by_id.side_effect = RuntimeError("no database")
 
-    for design_id, field_id in [(200, 1), (201, 2)]:
+    for design_id, field_id in zip([200, 201], field_ids, strict=True):
         await _preload(lco, design_id)
         await _load(lco, design_id, design_id, field_id)
         jaeger.configuration.goto_complete = True
 
     assert jaeger.configuration.design_id == 201
-    assert "slew" in jaeger.configuration.get_goto_field_stages()
+    assert jaeger.configuration.field_id == field_ids[1]
+    assert jaeger.configuration.new_field is not is_repeat
+
+    slews = "slew" in jaeger.configuration.get_goto_field_stages()
+    assert slews is not is_repeat
 
 
 async def test_is_folded(apo, jaeger):
