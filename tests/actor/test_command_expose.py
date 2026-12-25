@@ -16,6 +16,9 @@ from typing import TYPE_CHECKING
 import pytest
 from pytest_mock import MockerFixture
 
+from clu import Command
+
+from hal import config
 from hal.helpers.apogee import APOGEEHelper
 from hal.helpers.boss import BOSSHelper
 from hal.macros.expose import ExposeMacro
@@ -299,3 +302,94 @@ async def test_command_expose_hge_design(
 
     assert macro.expose_helper.boss_exps[0].exptime == 742
     assert macro.expose_helper.apogee_exps[0].exptime == 742
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="BUG: the command fails but the expose macro runs anyway, because "
+    "check_if_can_run_macro() returns True.",
+)
+async def test_command_expose_goto_field_does_not_expose(
+    actor: HALActor,
+    mocker: MockerFixture,
+    macro,
+):
+    goto = actor.helpers.macros["goto_field"]
+    mocker.patch.object(goto, "_running", True)
+
+    cmd = await actor.invoke_mock_command("expose")
+    await asyncio.sleep(0.05)
+
+    assert cmd.status.did_fail
+    macro.run.assert_not_called()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="BUG: raises a KeyError if goto-field is running without the acquire and "
+    "guide stages.",
+)
+async def test_command_expose_goto_field_without_acquire(actor: HALActor, macro):
+    goto = actor.helpers.macros["goto_field"]
+    goto.reset(Command(actor=actor), ["slew"])
+    goto._running = True
+
+    cmd = await actor.invoke_mock_command("expose")
+
+    assert cmd.status.did_fail
+    assert "goto-field macro is running" in str(cmd.replies.get("error"))
+
+
+@pytest.mark.parametrize("option", ["--stop", "--modify", "--pause", "--resume"])
+async def test_command_expose_not_running(actor: HALActor, macro, option: str):
+    cmd = await actor.invoke_mock_command(f"expose {option}")
+
+    assert cmd.status.did_fail
+    assert cmd.replies.get("error") == "No expose macro currently running."
+
+
+async def test_command_expose_running(actor: HALActor, macro, mocker: MockerFixture):
+    """Tests the options that control a macro that is already running."""
+
+    macro.reset(Command(actor=actor))
+    mocker.patch.object(macro, "_running", True)
+    cancel = mocker.patch.object(macro, "cancel")
+
+    cmd = await actor.invoke_mock_command("expose --pause")
+    assert cmd.status.did_succeed
+    assert not macro._pause_event.is_set()
+
+    cmd = await actor.invoke_mock_command("expose --resume")
+    assert cmd.status.did_succeed
+    assert macro._pause_event.is_set()
+
+    cmd = await actor.invoke_mock_command("expose --resume --pause")
+    assert cmd.status.did_fail
+
+    cmd = await actor.invoke_mock_command("expose --stop")
+    assert cmd.status.did_succeed
+    cancel.assert_called_once()
+
+    cmd = await actor.invoke_mock_command("expose")
+    assert cmd.status.did_fail
+
+
+async def test_command_expose_run_fails(actor: HALActor, macro):
+    macro.run.return_value = False
+    cmd = await actor.invoke_mock_command("expose")
+    assert cmd.status.did_fail
+
+
+@pytest.mark.parametrize("instrument", ["boss", "apogee"])
+async def test_command_expose_enabled_instruments(
+    actor: HALActor,
+    macro,
+    mocker: MockerFixture,
+    instrument: str,
+):
+    mocker.patch.dict(config, {"enabled_instruments": [instrument]})
+
+    await actor.invoke_mock_command("expose")
+    assert macro.flat_stages == ["prepare", f"expose_{instrument}", "cleanup"]

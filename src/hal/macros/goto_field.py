@@ -638,7 +638,7 @@ class GotoFieldAPOMacro(_GotoFieldBaseMacro):
             raise MacroError("Axes must be tracking for acquisition.")
 
 
-class GotoFieldLCOMacro(_GotoFieldBaseMacro):  # pragma: no cover
+class GotoFieldLCOMacro(_GotoFieldBaseMacro):
     """Goto field macro for LCO."""
 
     observatory = "LCO"

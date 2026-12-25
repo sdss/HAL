@@ -1,0 +1,204 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+#
+# @Author: José Sánchez-Gallego (gallegoj@uw.edu)
+# @Date: 2026-12-25
+# @Filename: test_lamps_helper.py
+# @License: BSD 3-clause (http://www.opensource.org/licenses/BSD-3-Clause)
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from hal.exceptions import HALError
+
+
+@pytest.fixture
+def lamps(apo):
+    yield apo.actor.helpers.lamps
+
+
+async def test_list_status(apo, lamps):
+    apo.set_lamp("ff", True, elapsed=5)
+    apo.set_lamp("HgCd", True, elapsed=5)
+    apo.set("mcp", "NeLampCommandedOn", True)
+    apo.set("mcp", "NeLamp", True, False, False, True)
+
+    status = lamps.list_status()
+
+    assert status["ff"][:2] == (True, True)
+    assert status["ff"][2] == pytest.approx(5)
+    assert status["ff"][3] is True
+
+    assert status["HgCd"][:2] == (True, True)
+    assert status["HgCd"][3] is False  # Not warmed up yet
+
+    assert status["Ne"][:2] == (True, False)
+
+
+async def test_list_status_unknown(apo, lamps):
+    apo.set("mcp", "NeLamp", None, None, None, None)
+    with pytest.raises(HALError, match="Failed getting NeLamp"):
+        lamps.list_status()
+
+    apo.set("mcp", "NeLampCommandedOn", None)
+    with pytest.raises(HALError, match="Failed getting NeLampCommandedOn"):
+        lamps.list_status()
+
+
+async def test_turn_lamp_on_waits_for_warm_up(apo, lamps):
+    start = apo.clock.now
+    await lamps.turn_lamp(apo.command, ["HgCd", "Ne"], True)
+
+    assert apo.sent == ["mcp hgcd_on", "mcp ne_on"]
+    assert apo.clock.now - start >= lamps.WARMUP["HgCd"]
+    assert "Lamps HgCd,Ne are on and warmed up." in apo.actor.mock_replies
+
+
+async def test_turn_lamp_already_on(apo, lamps):
+    apo.set_lamp("Ne", True, elapsed=100)
+
+    await lamps.turn_lamp(apo.command, "Ne", True)
+    assert apo.sent == []
+
+    await lamps.turn_lamp(apo.command, "Ne", True, force=True)
+    assert apo.sent == ["mcp ne_on"]
+
+
+async def test_turn_lamp_turn_off_others(apo, lamps):
+    apo.set_lamp("Ne", True, elapsed=100)
+
+    await lamps.turn_lamp(apo.command, "ff", True, turn_off_others=True, delay=10)
+
+    assert apo.sent == ["mcp ne_off", "mcp ff_on"]
+    assert apo.clock.sleeps[0] == 10
+
+
+async def test_turn_lamp_off(apo, lamps):
+    apo.set_lamp("Ne", True, elapsed=100)
+
+    await lamps.turn_lamp(apo.command, "Ne", False)
+
+    assert apo.sent == ["mcp ne_off"]
+    assert "Lamps Ne are off." in apo.actor.mock_replies
+
+
+async def test_turn_lamp_invalid(observatory):
+    with pytest.raises(HALError, match="Invalid lamp bad"):
+        await observatory.actor.helpers.lamps.turn_lamp(
+            observatory.command,
+            "bad",
+            True,
+        )
+
+
+async def test_all_off(apo, lamps):
+    apo.set_lamp("Ne", True, elapsed=100)
+    apo.set_lamp("HgCd", True, elapsed=100)
+
+    await lamps.all_off(apo.command)
+
+    assert {"mcp ne_off", "mcp hgcd_off"} <= set(apo.sent)
+    assert not any(lamp[0] for lamp in lamps.list_status().values())
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="BUG: lamps that are already off are always commanded off, because the "
+    "check requires them to be warmed up.",
+)
+async def test_all_off_already_off(apo, lamps):
+    await lamps.all_off(apo.command)
+    assert apo.sent == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="BUG: if the lamp status has not been updated when the command to turn it "
+    "on finishes, the lamp is considered warmed up as soon as it turns on.",
+)
+async def test_turn_lamp_on_delayed_status(apo, lamps):
+    # The lamp has been off for a long time. The status is updated after 3 seconds.
+    apo.sent.on("mcp hgcd_on", lambda: None)
+
+    start = apo.clock.now
+    task = asyncio.create_task(lamps.turn_lamp(apo.command, "HgCd", True))
+    while apo.clock.now - start < 3:
+        await apo.clock.settle()
+    apo.set_lamp("HgCd", True)
+    on_time = apo.clock.now
+
+    await task
+    assert apo.clock.now - on_time >= lamps.WARMUP["HgCd"]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="BUG: turn_lamp() waits forever if the lamp does not turn on.",
+)
+async def test_turn_lamp_never_turns_on(apo, lamps):
+    apo.sent.on("mcp ne_on", lambda: None)
+
+    task = asyncio.create_task(lamps.turn_lamp(apo.command, "Ne", True))
+    for _ in range(100):
+        await apo.clock.settle()
+
+    done = task.done()
+    task.cancel()
+    assert done
+
+
+@pytest.fixture
+def lco_lamps(lco):
+    yield lco.actor.helpers.lamps
+
+
+async def test_lco_list_status(lco, lco_lamps):
+    lco.set_lamp("HeAr", "ON")
+    lco.set_lamp("Ne", "WARMING")
+
+    assert lco_lamps.list_status() == {
+        "TCS_FF": (False, False),
+        "HeAr": (True, True),
+        "Ne": (True, False),
+    }
+
+    lco.set_lamp("Ne", "?")
+    with pytest.raises(HALError, match="Failed getting status for lamp Ne"):
+        lco_lamps.list_status()
+
+
+async def test_lco_turn_lamp(lco, lco_lamps):
+    lco.set_lamp("TCS_FF", "ON")
+    lco.set_lamp("Ne", "ON")
+
+    await lco_lamps.turn_lamp(
+        lco.command,
+        ["HeAr", "Ne"],
+        True,
+        turn_off_others=True,
+        delay=5,
+    )
+
+    assert lco.sent == ["lcolamps off TCS_FF", "lcolamps on HeAr"]
+    assert lco.clock.sleeps == [5]
+
+
+async def test_lco_turn_lamp_retries(lco, lco_lamps):
+    lco.sent.fail("lcolamps on Ne")
+
+    with pytest.raises(HALError):
+        await lco_lamps.turn_lamp(lco.command, "Ne", True)
+
+    assert lco.sent == ["lcolamps on Ne"] * 2
+    assert "Retrying lamps." in lco.actor.mock_replies
+
+
+async def test_lco_all_off(lco, lco_lamps):
+    await lco_lamps.all_off(lco.command)
+    assert lco.sent == ["lcolamps off"]

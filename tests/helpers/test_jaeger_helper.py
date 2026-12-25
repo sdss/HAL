@@ -1,0 +1,243 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+#
+# @Author: José Sánchez-Gallego (gallegoj@uw.edu)
+# @Date: 2026-12-25
+# @Filename: test_jaeger_helper.py
+# @License: BSD 3-clause (http://www.opensource.org/licenses/BSD-3-Clause)
+
+from __future__ import annotations
+
+import pytest
+
+from hal.exceptions import HALError
+from hal.helpers.jaeger import Configuration
+
+
+@pytest.fixture
+def jaeger(apo):
+    yield apo.actor.helpers.jaeger
+
+
+async def _load(simulation, *args, **kwargs):
+    """Loads a configuration."""
+
+    values = simulation.configuration_loaded(*args, **kwargs)
+    simulation.set("jaeger", "configuration_loaded", *values)
+    await simulation.clock.settle()
+
+
+async def _preload(simulation, design_id: int, cloned: bool = False):
+    """Preloads a design."""
+
+    simulation.set("jaeger", "preloaded_is_cloned", cloned)
+    simulation.set("jaeger", "design_preloaded", design_id)
+    await simulation.clock.settle()
+
+
+async def test_configuration(apo, mock_targetdb):
+    configuration = Configuration(apo.actor, 1, loaded=True)
+
+    assert configuration.field_id == 12345
+    assert configuration.design_mode == "dark_time"
+    assert not configuration.is_rm_field
+
+
+async def test_configuration_no_design(apo, mock_targetdb):
+    mock_targetdb.reset_mock()
+    configuration = Configuration(apo.actor, -999, loaded=True)
+
+    assert configuration.field_id is None
+    mock_targetdb.Design.get_by_id.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "design_mode,is_rm_field",
+    [("dark_rm", True), ("dark_monit_eng", True), ("dark_time", False)],
+)
+async def test_configuration_rm(apo, mock_targetdb, design_mode, is_rm_field):
+    select = mock_targetdb.Design.select.return_value.where.return_value
+    select.scalar.return_value = design_mode
+
+    assert Configuration(apo.actor, 1, loaded=True).is_rm_field is is_rm_field
+
+
+async def test_configuration_database_errors(apo, mock_targetdb):
+    select = mock_targetdb.Design.select.return_value.where.return_value
+
+    select.scalar.return_value = None
+    Configuration(apo.actor, 1, loaded=True)
+    assert "Cannot find design_mode_label" in apo.messages("error")[-1]
+
+    select.scalar.side_effect = RuntimeError("bad query")
+    Configuration(apo.actor, 1, loaded=True)
+    assert "Failed determining RM/AQMES: bad query" in apo.messages("error")[-1]
+
+    mock_targetdb.Design.get_by_id.side_effect = RuntimeError("no field")
+    Configuration(apo.actor, 1, loaded=True)
+    assert "Failed getting field_id: no field" in apo.messages("error")[-1]
+
+
+@pytest.mark.parametrize("reconnects", [True, False])
+async def test_configuration_reconnects(apo, mock_targetdb, reconnects):
+    mock_targetdb.database.connected = False
+    mock_targetdb.database.connect.return_value = reconnects
+
+    configuration = Configuration(apo.actor, 1, loaded=True)
+
+    assert configuration.field_id == (12345 if reconnects else None)
+    assert "Reconnecting" in apo.messages("error")[0]
+    assert len(apo.messages("error")) == (1 if reconnects else 2)
+
+
+@pytest.mark.parametrize(
+    "kwargs,expected",
+    [
+        ({"cloned": True}, "cloned_stages"),
+        ({"new_field": False}, "repeat_field_stages"),
+        ({}, "new_field_stages"),
+    ],
+)
+async def test_get_goto_field_stages(observatory, kwargs, expected):
+    actor = observatory.actor
+    auto_mode = actor.config["macros"]["goto_field"]["auto_mode"]
+
+    configuration = Configuration(actor, 1, loaded=True, **kwargs)
+    stages = configuration.get_goto_field_stages()
+    assert stages == auto_mode[expected][actor.observatory]
+
+    # Modifying the stages must not change the configuration.
+    stages.append("boss_hartmann")
+    assert "boss_hartmann" not in configuration.get_goto_field_stages()
+
+
+async def test_get_goto_field_stages_rm(observatory):
+    actor = observatory.actor
+    configuration = Configuration(actor, 1, loaded=True)
+    configuration.is_rm_field = True
+
+    assert "boss_flat" in configuration.get_goto_field_stages()
+
+
+async def test_configuration_loaded(apo, jaeger):
+    await _load(apo, 2, 100, 5)
+
+    assert jaeger.configuration.configuration_id == 2
+    assert jaeger.configuration.design_id == 100
+    assert jaeger.configuration.field_id == 5
+    assert jaeger.configuration.loaded
+    assert jaeger.configuration.new_field
+    assert apo.messages("text")[-1] == (
+        '"New configuration: design_id=100, field_id=5."'
+    )
+
+
+@pytest.mark.parametrize("goto_complete", [True, False])
+async def test_configuration_loaded_repeat_field(apo, jaeger, goto_complete):
+    await _load(apo, 2, 100, 5)
+    jaeger.configuration.goto_complete = goto_complete
+
+    await _load(apo, 3, 101, 5)
+
+    assert jaeger.configuration.new_field is not goto_complete
+    assert jaeger._previous[-1].configuration_id == 2
+
+
+async def test_preload_and_load(apo, jaeger):
+    await _preload(apo, 200, cloned=False)
+
+    preloaded = jaeger.preloaded
+    assert preloaded.design_id == 200
+    assert preloaded.preloaded
+    assert not preloaded.cloned
+
+    await _load(apo, 10, 200, 12345, cloned=True)
+    assert jaeger.preloaded is None
+    assert jaeger.configuration is preloaded
+    assert preloaded.loaded
+    assert not preloaded.preloaded
+    assert preloaded.cloned
+    assert preloaded.configuration_id == 10
+
+
+async def test_preload_cleared(apo, jaeger):
+    await _preload(apo, 200)
+    await _preload(apo, -999)
+
+    assert jaeger.preloaded is None
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="BUG: if the database fails, consecutive preloaded designs are considered "
+    "repeats of the same field, because the field_id of both is None. At LCO the "
+    "telescope is not slewed for repeat fields.",
+)
+async def test_unknown_field_is_not_repeat(lco, mock_targetdb):
+    jaeger = lco.actor.helpers.jaeger
+    mock_targetdb.Design.get_by_id.side_effect = RuntimeError("no database")
+
+    for design_id, field_id in [(200, 1), (201, 2)]:
+        await _preload(lco, design_id)
+        await _load(lco, design_id, design_id, field_id)
+        jaeger.configuration.goto_complete = True
+
+    assert jaeger.configuration.design_id == 201
+    assert "slew" in jaeger.configuration.get_goto_field_stages()
+
+
+async def test_is_folded(apo, jaeger):
+    assert await jaeger.is_folded(apo.command) is True
+
+    apo.sent.reply("jaeger unwind --status", folded=[False])
+    assert await jaeger.is_folded(apo.command) is False
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=KeyError,
+    reason="BUG: is_folded() fails if jaeger is bypassed (there are no replies).",
+)
+async def test_is_folded_bypassed(apo, jaeger):
+    # This is what _send_command() returns if the helper is bypassed.
+    apo.sent.reply("jaeger unwind --status")
+    await jaeger.is_folded(apo.command)
+
+
+@pytest.mark.parametrize(
+    "method,kwargs,expected",
+    [
+        ("unwind", {}, "unwind"),
+        ("load_from_queue", {}, "configuration load --extra-epoch-delay 0.0"),
+        (
+            "load_from_queue",
+            {"preload": True, "extra_epoch_delay": 60.0},
+            "configuration preload --extra-epoch-delay 60.0",
+        ),
+    ],
+)
+async def test_commands(apo, jaeger, method, kwargs, expected):
+    assert await getattr(jaeger, method)(apo.command, **kwargs) is True
+    assert apo.sent == [f"jaeger {expected}"]
+
+    apo.sent.fail("jaeger")
+    apo.sent.fail(f"jaeger {expected}")
+    assert await getattr(jaeger, method)(apo.command, **kwargs) is False
+    assert "Failed" in apo.messages("error")[-1]
+
+
+async def test_load_from_queue_negative_delay(apo, jaeger):
+    await jaeger.load_from_queue(apo.command, extra_epoch_delay=-10)
+    assert apo.sent == ["jaeger configuration load --extra-epoch-delay 0"]
+
+
+async def test_from_preloaded(apo, jaeger):
+    await jaeger.from_preloaded(apo.command)
+
+    assert apo.sent == ["jaeger configuration load --from-preloaded"]
+    assert "No active preloaded design" in apo.messages("error")[-1]
+
+    apo.sent.fail("jaeger configuration load")
+    with pytest.raises(HALError):
+        await jaeger.from_preloaded(apo.command)

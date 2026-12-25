@@ -14,8 +14,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from clu import Command
+
 from hal.helpers.jaeger import Configuration
 from hal.macros.auto_pilot import AutoPilotMacro
+from hal.macros.expose import ExposeMacro
 
 
 if TYPE_CHECKING:
@@ -222,3 +225,49 @@ async def test_command_auto_pilot_goto_running_fails(
     assert cmd.status.did_fail
 
     wait_until_complete_mock.assert_called()
+
+
+@pytest.mark.parametrize("option", ["--stop", "--modify", "--pause", "--resume"])
+async def test_command_auto_pilot_not_running(actor: HALActor, option: str):
+    cmd = await actor.invoke_mock_command(f"auto-pilot {option}")
+
+    assert cmd.status.did_fail
+    assert "The auto pilot mode is not running" in cmd.replies.get("error")
+
+
+async def test_command_auto_pilot_running(actor: HALActor, mocker: MockerFixture):
+    """Tests the options that control an auto-pilot that is already running."""
+
+    macro = actor.helpers.macros["auto_pilot"]
+    expose = actor.helpers.macros["expose"]
+    assert isinstance(expose, ExposeMacro)
+
+    for running in [macro, expose]:
+        running.reset(Command(actor=actor))
+        mocker.patch.object(running, "_running", True)
+    cancel = mocker.patch.object(macro, "cancel")
+
+    cmd = await actor.invoke_mock_command("auto-pilot --pause")
+    assert cmd.status.did_succeed
+    assert not expose._pause_event.is_set()
+
+    cmd = await actor.invoke_mock_command("auto-pilot --resume")
+    assert cmd.status.did_succeed
+    assert expose._pause_event.is_set()
+
+    cmd = await actor.invoke_mock_command("auto-pilot --resume --pause")
+    assert cmd.status.did_fail
+
+    cmd = await actor.invoke_mock_command("auto-pilot --modify --count 3")
+    assert cmd.status.did_succeed
+    assert macro.config["count"] == 3
+    assert len(expose.expose_helper.boss_exps) == 3
+
+    await actor.invoke_mock_command("auto-pilot --stop")
+    cancel.assert_called_with(now=False)
+    await actor.invoke_mock_command("auto-pilot --stop --now")
+    cancel.assert_called_with(now=True)
+
+    cmd = await actor.invoke_mock_command("auto-pilot")
+    assert cmd.status.did_fail
+    assert "already running" in cmd.replies.get("error")

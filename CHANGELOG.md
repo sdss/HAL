@@ -13,6 +13,7 @@
 * Remove unused dependencies `six`, `typing-extensions`, `coverage`, and `rstcheck`, and add `click`, which is imported directly.
 * Update the workflows: type check with `ty`, use the locked version of `ruff`, test Python 3.12 to 3.15 in parallel with `pytest-xdist`, and create GitHub releases for pre-release versions.
 * Update the development documentation.
+* Extend the test suite, including tests with simulated APO and LCO observatories. Known bugs are marked as strict `xfail`.
 
 
 ## 1.4.2 - October 5, 2026

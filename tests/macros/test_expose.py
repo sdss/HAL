@@ -1,0 +1,286 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+#
+# @Author: José Sánchez-Gallego (gallegoj@uw.edu)
+# @Date: 2026-12-25
+# @Filename: test_expose.py
+# @License: BSD 3-clause (http://www.opensource.org/licenses/BSD-3-Clause)
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+
+@pytest.fixture
+def macro(observatory):
+    macro = observatory.actor.helpers.macros["expose"]
+    macro.reset(observatory.command, count_boss=1, count_apogee=1)
+
+    yield macro
+
+
+@pytest.fixture
+def apo_macro(apo):
+    macro = apo.actor.helpers.macros["expose"]
+    macro.reset(apo.command, count_boss=1, count_apogee=1)
+
+    yield macro
+
+
+async def test_expose(observatory, macro):
+    macro.reset(
+        observatory.command,
+        count_boss=2,
+        count_apogee=2,
+        initial_apogee_dither="A",
+        with_fpi=True,
+    )
+    assert await macro.run() is True
+
+    sent = observatory.sent
+
+    apogee = [cmd for cmd in sent.to("apogee") if cmd.startswith("expose")]
+    assert len(apogee) == 4
+    assert "apogeefpi open" in sent
+
+    if observatory.actor.observatory == "APO":
+        exposures = [cmd for cmd in sent.to("boss") if "itime=900" in cmd]
+        assert "mcp ffs.open" in sent
+        assert sent.index("apogee shutter open") < sent.index(f"apogee {apogee[0]}")
+        assert sent[-1] == "apogee shutter close"
+    else:
+        exposures = [cmd for cmd in sent.to("yao") if "--object 900" in cmd]
+        assert not any("apogee shutter" in cmd for cmd in sent)
+    assert len(exposures) == 2
+
+    assert observatory.actor.helpers.jaeger.configuration.goto_complete
+    assert macro.expose_helper._monitor_task is None
+
+
+@pytest.mark.parametrize(
+    "model,key,value,message",
+    [
+        (
+            "apogee",
+            "exposureState",
+            ["Exposing", "", 1, "a"],
+            "APOGEE is already exposing",
+        ),
+        ("boss", "exposureState", ["INTEGRATING", 1.0, 1.0], "BOSS is already"),
+        ("mcp", "apogeeGang", ["4"], "gang connector is not at the cart"),
+        ("mcp", "neLampCommandedOn", [True], "Some lamps are on"),
+    ],
+)
+async def test_prepare_fails(apo, apo_macro, model, key, value, message):
+    apo.set(model, key, *value)
+    await apo.clock.settle()
+
+    assert await apo_macro.run() is False
+
+    assert message in apo.messages("error")[0]
+    assert not any("expose time" in cmd or "itime" in cmd for cmd in apo.sent)
+
+
+async def test_prepare_fbi_leds_on(observatory, macro):
+    observatory.sent.reply("jaeger ieb status", fbi_led=[0.0, 5.0])
+
+    assert await macro.run() is False
+    assert "FBI LEDs are not off." in observatory.messages("error")[0]
+
+
+async def test_prepare_fbi_leds_unknown(apo, apo_macro):
+    apo.sent.fail("jaeger ieb status")
+
+    assert await apo_macro.run() is True
+    assert "Failed getting FBI levels but moving on." in apo.actor.mock_replies
+
+
+@pytest.mark.parametrize("stage", ["expose_boss", "expose_apogee"])
+async def test_single_instrument(apo, apo_macro, stage):
+    apo_macro.reset(
+        apo.command,
+        [stage],
+        count_boss=1,
+        count_apogee=1,
+        apogee_exptime=900,
+        readout_matching=False,
+    )
+    assert await apo_macro.run() is True
+
+    assert bool(apo.sent.to("boss")) is (stage == "expose_boss")
+    assert bool(apo.sent.to("apogee")) is (stage == "expose_apogee")
+
+
+async def test_exposure_fails(apo, apo_macro):
+    apo.sent.fail("boss exposure")
+
+    assert await apo_macro.run() is False
+    assert apo.sent[-1] == "apogee shutter close"
+
+
+@pytest.mark.parametrize("state", ["INTEGRATING", "IDLE"])
+async def test_cleanup_messages(apo, apo_macro, state):
+    apo.set("apogee", "exposureState", "Exposing", "science", 1, "file")
+    apo.set("boss", "exposureState", state, 10.0, 5.0)
+
+    await apo_macro.cleanup()
+
+    replies = apo.actor.mock_replies
+    assert "APOGEE exposure is running. Not cancelling it." in replies
+    is_running = "BOSS exposure is running. Not cancelling it." in replies
+    assert is_running is (state == "INTEGRATING")
+
+
+async def test_cleanup_reading_lco(lco):
+    macro = lco.actor.helpers.macros["expose"]
+    macro.reset(lco.command)
+    lco.set("yao", "sp2_status_names", "READING")
+
+    await macro.cleanup()
+    assert "BOSS is reading." in lco.actor.mock_replies
+
+
+async def test_pause_and_resume(apo, apo_macro):
+    """The next exposure does not start until the macro is resumed."""
+
+    apo_macro.reset(apo.command, count_boss=2, count_apogee=1)
+    readout = apo.sent.block("boss exposure readout")
+
+    task = asyncio.create_task(apo_macro.run())
+    while "boss exposure readout" not in apo.sent:
+        await apo.clock.settle()
+
+    await apo_macro._pause()
+    await apo_macro._pause()
+    assert "Macro is already paused." in apo.actor.mock_replies
+
+    readout.set()
+    for _ in range(5):
+        await apo.clock.settle()
+    assert len([cmd for cmd in apo.sent if "itime" in cmd]) == 1
+    assert not task.done()
+
+    await apo_macro._resume()
+    await apo_macro._resume()
+    assert "Macro is already running." in apo.actor.mock_replies
+
+    assert await task is True
+    assert len([cmd for cmd in apo.sent if "itime" in cmd]) == 2
+
+
+async def test_add_exposure_while_paused(apo, apo_macro):
+    """The readout of the last exposure is awaited if an exposure is added."""
+
+    exposure = apo.sent.block("boss exposure science")
+    readout = apo.sent.block("boss exposure readout")
+
+    task = asyncio.create_task(apo_macro.run())
+    while not any("itime" in cmd for cmd in apo.sent):
+        await apo.clock.settle()
+
+    await apo_macro._pause()
+    exposure.set()
+    await apo.clock.settle()
+
+    apo_macro.expose_helper.update_params(count_boss=2, count_apogee=1)
+    apo_macro.expose_helper.refresh()
+    await apo_macro._resume()
+    for _ in range(5):
+        await apo.clock.settle()
+
+    # Still reading the first exposure.
+    assert len([cmd for cmd in apo.sent if "itime" in cmd]) == 1
+
+    readout.set()
+    assert await task is True
+    assert len([cmd for cmd in apo.sent if "itime" in cmd]) == 2
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="BUG: configurations are not marked as observed because the configuration "
+    "attribute of the macro is never set. After exposing manually the auto-pilot "
+    "observes the same design again.",
+)
+async def test_configuration_is_observed(apo, apo_macro):
+    assert await apo_macro.run() is True
+    assert apo.actor.helpers.jaeger.configuration.observed
+
+
+async def test_etr(apo, apo_macro):
+    """The remaining time decreases as the exposures progress."""
+
+    helper = apo_macro.expose_helper
+    assert helper.etr == 918  # Two APOGEE dithers
+
+    apogee, boss = helper.yield_apogee(), helper.yield_boss()
+    first_apogee, first_boss = next(apogee), next(boss)
+
+    apo.clock.now += 100
+    helper.update_status()
+    assert helper.etr == 818
+
+    first_apogee.done = True
+    apo.clock.now += 359
+    next(apogee)
+    helper.update_status()
+    assert helper.etr == 459
+
+    first_boss.done = True
+    apo.clock.now += 1000
+    helper.update_status()
+    assert helper.etr == 0
+
+
+async def test_helper_without_dithering(apo, apo_macro):
+    apo_macro.reset(
+        apo.command,
+        count_boss=2,
+        count_apogee=2,
+        dither=False,
+        initial_apogee_dither="B",
+    )
+
+    exposures = apo_macro.expose_helper.apogee_exps
+    assert [exp.dither_position for exp in exposures] == ["B"] * 4
+
+
+@pytest.mark.parametrize("pairs,expected", [(True, 4), (False, 3)])
+async def test_helper_reduce_below_current(apo, apo_macro, pairs, expected):
+    """Exposures that have already started, and their pairs, are preserved."""
+
+    apo_macro.reset(apo.command, count_boss=5, count_apogee=5, pairs=pairs)
+    helper = apo_macro.expose_helper
+
+    helper.n_apogee = 3
+    helper.n_boss = 3
+    helper.update_params(count_boss=1, count_apogee=1)
+    helper.refresh()
+
+    assert len(helper.boss_exps) == 3
+    assert len(helper.apogee_exps) == expected
+
+
+@pytest.mark.parametrize(
+    "opts",
+    [
+        {"boss_exptime": 0, "readout_matching": True},
+        {"apogee_exptime": 0, "readout_matching": False},
+        {"count_apogee": 0},
+    ],
+)
+async def test_helper_no_apogee_exposures(apo, apo_macro, opts):
+    apo_macro.reset(apo.command, **opts)
+    assert apo_macro.expose_helper.apogee_exps == []
+
+
+async def test_helper_keeps_dither_while_running(apo, apo_macro):
+    helper = apo_macro.expose_helper
+    next(helper.yield_apogee())
+    assert helper.running
+
+    helper.update_params(initial_apogee_dither="B")
+    assert helper.params.initial_apogee_dither == "A"

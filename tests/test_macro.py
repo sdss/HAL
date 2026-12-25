@@ -8,14 +8,50 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from typing import TYPE_CHECKING
 
+import pytest
+
+from clu import Command, CommandStatus
+
 from hal.exceptions import MacroError
+from hal.macros import Macro
+from hal.macros.macro import StageStatus
 
 
 if TYPE_CHECKING:
     from hal.actor import HALCommandType
-    from hal.macros import Macro
+
+
+# The method is mocked in all the tests. This is the original one.
+_send_command = Macro.send_command
+
+
+def _macro_class(**attributes):
+    """Returns a macro with two concurrent stages followed by another one."""
+
+    async def stage(self):
+        return None
+
+    defaults = {
+        "name": "macro_test",
+        "__PRECONDITIONS__": ["prepare"],
+        "__STAGES__": [("stage1", "stage2"), "stage3"],
+        "__CLEANUP__": ["cleanup"],
+        **dict.fromkeys(["prepare", "stage1", "stage2", "stage3", "cleanup"], stage),
+    }
+
+    return type("MacroTest", (Macro,), {**defaults, **attributes})
+
+
+@pytest.fixture
+def concurrent_macro(command):
+    macro = _macro_class()()
+    macro.reset(command)
+
+    yield macro
 
 
 async def test_macro(actor, macro: Macro, command: HALCommandType):
@@ -44,3 +80,315 @@ async def test_macro_stage_fails(actor, macro: Macro, mocker):
 
     stage2.assert_called()
     cleanup.assert_called()
+
+
+@pytest.mark.parametrize(
+    "attributes,message",
+    [
+        ({"__PRECONDITIONS__": [("prepare", "stage1")]}, "cannot run in parallel"),
+        ({"__CLEANUP__": ["stage3"]}, "cannot be a selectable stage"),
+        ({"__STAGES__": ["stage1", "stage1"]}, "Duplicate stages found"),
+    ],
+)
+async def test_macro_bad_stages(attributes, message):
+    with pytest.raises(MacroError, match=message):
+        _macro_class(**attributes)()
+
+
+async def test_macro_no_stages():
+    with pytest.raises(MacroError, match="Must override __STAGES__"):
+        Macro()
+
+
+@pytest.mark.parametrize(
+    "stages,force,expected",
+    [
+        (None, False, ["prepare", ("stage1", "stage2"), "stage3", "cleanup"]),
+        (["stage3", "stage1"], False, ["prepare", "stage1", "stage3", "cleanup"]),
+        (["stage2", "stage1"], False, ["prepare", ("stage1", "stage2"), "cleanup"]),
+        (["stage3", "stage1"], True, ["prepare", "stage3", "stage1", "cleanup"]),
+        ([("stage3", "stage1")], False, ["prepare", ("stage3", "stage1"), "cleanup"]),
+    ],
+)
+async def test_reset_stages(concurrent_macro, command, stages, force, expected):
+    concurrent_macro.reset(command, stages, force=force)
+    assert concurrent_macro.stages == expected
+
+
+async def test_reset_fails(concurrent_macro, command):
+    with pytest.raises(MacroError, match="A new command must be passed"):
+        concurrent_macro.reset(None)
+
+    with pytest.raises(MacroError, match="Unknown stage bad"):
+        concurrent_macro.reset(command, ["bad"], force=True)
+
+    with pytest.raises(MacroError, match="No stages found"):
+        _macro_class(__PRECONDITIONS__=[], __CLEANUP__=[])().reset(command, [])
+
+    with pytest.raises(MacroError, match="Cannot find method for stage 'stage3'"):
+        _macro_class(stage3=None)().reset(command)
+
+
+async def test_reset_config(concurrent_macro, command):
+    concurrent_macro._base_config = {"option1": 1, "option2": 2}
+
+    # None does not override the value in the configuration.
+    concurrent_macro.reset(command, option1=10, option2=None, option3=None)
+    assert concurrent_macro.config == {"option1": 10, "option2": 2, "option3": None}
+
+    concurrent_macro.reset(command, reset_config=False)
+    assert concurrent_macro.config["option1"] == 10
+
+    concurrent_macro.reset(command)
+    assert concurrent_macro.config["option1"] == 1
+
+
+async def test_repr(concurrent_macro):
+    assert "name='macro_test'" in repr(concurrent_macro)
+
+
+async def test_run_not_ready(concurrent_macro, command):
+    concurrent_macro._running = True
+    with pytest.raises(MacroError, match="already running"):
+        await concurrent_macro.run()
+    concurrent_macro._running = False
+
+    command.finish()
+    with pytest.raises(MacroError, match="The command is done"):
+        await concurrent_macro.run()
+
+    with pytest.raises(MacroError, match="without an active command"):
+        await _macro_class()().run()
+
+
+async def test_run_all_stages(concurrent_macro):
+    assert await concurrent_macro.run() is True
+
+    assert all(map(concurrent_macro.is_stage_done, concurrent_macro.flat_stages))
+    assert not concurrent_macro.failed
+    assert Macro.__RUNNING__ == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="BUG: run() returns True if the macro fails without an active stage.",
+)
+async def test_run_stage_is_not_coroutine(command):
+    macro = _macro_class(stage3=lambda self: None)()
+    macro.reset(command)
+
+    result = await macro.run()
+
+    assert macro.failed
+    assert result is False
+
+
+async def test_concurrent_stage_fails(command):
+    """If one of the concurrent stages fails the other one is cancelled."""
+
+    cancelled = asyncio.Event()
+
+    async def fail(self):
+        raise MacroError("stage failed")
+
+    async def wait(self):
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    macro = _macro_class(stage1=fail, stage2=wait)()
+    macro.reset(command)
+
+    assert await macro.run() is False
+    assert cancelled.is_set()
+
+    assert macro.failed
+    assert macro.stage_status["stage1"] == StageStatus.FAILED
+    assert macro.stage_status["stage2"] == StageStatus.FAILED
+    assert macro.stage_status["cleanup"] == StageStatus.FINISHED
+    assert not macro.is_stage_done("stage3")
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="BUG: if a stage fails the following ones are reported as waiting.",
+)
+async def test_stage_fails_cancels_next_stages(command):
+    async def fail(self):
+        raise MacroError("stage failed")
+
+    macro = _macro_class(stage1=fail)()
+    macro.reset(command)
+    await macro.run()
+
+    assert macro.stage_status["stage3"] == StageStatus.CANCELLED
+
+
+async def test_cleanup_fails_after_error(command):
+    async def fail(self):
+        raise MacroError("it failed")
+
+    macro = _macro_class(stage3=fail, cleanup=fail)()
+    macro.reset(command)
+
+    assert await macro.run() is False
+    assert macro.stage_status["cleanup"] == StageStatus.FAILED
+    assert not macro.running
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="BUG: the macro succeeds if the cleanup fails, and the cleanup stage is "
+    "reported as active.",
+)
+async def test_cleanup_fails(command):
+    async def fail(self):
+        raise MacroError("it failed")
+
+    macro = _macro_class(cleanup=fail)()
+    macro.reset(command)
+
+    result = await macro.run()
+
+    assert macro.stage_status["cleanup"] == StageStatus.FAILED
+    assert result is False
+
+
+@pytest.fixture
+async def running_macro(command):
+    """A macro in which ``stage3`` is running and waiting for an event."""
+
+    event = asyncio.Event()
+
+    async def wait(self):
+        await event.wait()
+
+    macro = _macro_class(__STAGES__=["stage3", "stage1"], stage3=wait)()
+    macro.reset(command)
+
+    task = asyncio.create_task(macro.run())
+    while macro.get_active_stages() != ["stage3"]:
+        await asyncio.sleep(0)
+
+    yield macro, event, task
+
+    event.set()
+    await task
+
+
+async def test_cancel_now(running_macro):
+    macro, _, task = running_macro
+    assert Macro.__RUNNING__ == ["macro_test"]
+
+    macro.cancel(now=True)
+    assert await task is True  # Cancelling a macro is not a failure.
+
+    assert macro.cancelled
+    assert not macro.running
+    assert macro.stage_status["stage3"] == StageStatus.CANCELLED
+    assert macro.stage_status["stage1"] == StageStatus.CANCELLED
+    assert macro.stage_status["cleanup"] == StageStatus.FINISHED
+
+
+async def test_cancel_after_stage(running_macro):
+    macro, event, task = running_macro
+
+    macro.cancel(now=False)
+    assert macro.is_cancelling()
+    assert not task.done()
+
+    event.set()
+    await task
+
+    assert macro.cancelled
+    assert not macro.is_cancelling()
+    assert macro.is_stage_done("stage3")
+    assert macro.stage_status["stage1"] == StageStatus.CANCELLED
+    assert macro.is_stage_done("cleanup")
+
+
+async def test_cancel_command(running_macro):
+    """Cancelling the task that runs the macro also runs the cleanup."""
+
+    macro, _, task = running_macro
+
+    task.cancel()
+    await task
+
+    assert macro.cancelled
+    assert not macro.running
+    assert macro.is_stage_done("cleanup")
+
+
+async def test_cancel_not_running(concurrent_macro):
+    with pytest.raises(MacroError, match="not running"):
+        concurrent_macro.cancel()
+
+
+async def test_wait_until_complete(running_macro):
+    macro, event, _ = running_macro
+
+    waiter = asyncio.create_task(macro.wait_until_complete())
+    await asyncio.sleep(0.01)
+    assert not waiter.done()
+
+    event.set()
+    await waiter
+    assert not macro.running
+
+
+@pytest.mark.parametrize("failed", [True, False])
+async def test_wait_until_complete_result(concurrent_macro, failed):
+    concurrent_macro.failed = failed
+    assert await concurrent_macro.wait_until_complete() is not failed
+
+
+async def test_set_stage_status_unknown(concurrent_macro):
+    concurrent_macro.set_stage_status("bad", StageStatus.ACTIVE)
+    assert "bad" not in concurrent_macro.stage_status
+
+
+@pytest.mark.parametrize(
+    "status,message",
+    [(CommandStatus.FAILED, "failed"), (CommandStatus.TIMEDOUT, "timed out")],
+)
+async def test_send_command_fails(concurrent_macro, command, mocker, status, message):
+    result = Command()
+    result.set_status(status)
+    send_command = mocker.AsyncMock(return_value=result)
+    mocker.patch.object(command, "send_command", new=send_command)
+
+    with pytest.raises(MacroError, match=f"mcp ff.on {message}"):
+        await _send_command(concurrent_macro, "mcp", "ff.on", time_limit=5)
+    send_command.assert_called_once_with("mcp", "ff.on", time_limit=5)
+
+    assert await _send_command(concurrent_macro, "mcp", "ff.on", False) is result
+
+
+async def test_send_command_no_command(concurrent_macro):
+    concurrent_macro.command = None
+    with pytest.raises(MacroError, match="A command is required"):
+        await _send_command(concurrent_macro, "mcp", "ff.on")
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="BUG: Macro.send_command() ignores the bypasses. For example, goto-field "
+    "still moves the robots if jaeger is bypassed.",
+)
+async def test_send_command_bypassed(concurrent_macro, command, mocker):
+    result = Command()
+    result.set_status(CommandStatus.DONE)
+    send_command = mocker.AsyncMock(return_value=result)
+    mocker.patch.object(command, "send_command", new=send_command)
+
+    command.actor.helpers.bypasses.add("jaeger")
+    await _send_command(concurrent_macro, "jaeger", "configuration execute")
+
+    send_command.assert_not_called()

@@ -19,14 +19,14 @@ Keep changes small, correct, and consistent with the existing architecture. Pref
 - `src/hal/etc/hal.yml` — Configuration file, for both observatories.
 - `src/hal/etc/schema.json` — JSON schema of the actor keywords.
 - `src/hal/etc/scripts/` — Scripts for each observatory (`apo/`, `lco/`).
-- `tests/` — `pytest` tests. `tests/conftest.py` defines the fixtures `actor`, `command`, and `macro`, and mocks the commands sent to other actors and the overheads table.
+- `tests/` — `pytest` tests. `tests/conftest.py` defines the fixtures and mocks the commands sent to other actors and the overheads table. Use the `apo`, `lco`, and `observatory` (both) fixtures (see `tests/simulation.py`) to test against a simulated observatory in which commands update the actor models and time is mocked. Known bugs are marked as strict `xfail` with a reason that starts with `BUG:`; remove the marker when fixing the bug.
 - `docs/sphinx/` — Sphinx documentation.
 - `pyproject.toml` — Package configuration, dependencies, and `ruff`, `ty`, and `pytest` settings. Dependencies are managed with `uv` (`uv.lock`).
 
 ## Working rules
 
 - Preserve backwards compatibility of the configuration file, the actor commands and keywords, and the names of the macros and their stages unless a task explicitly requires a breaking change. Observers, scripts, and other tools depend on them.
-- New or modified keywords must be added to `src/hal/etc/schema.json`, which does not allow additional properties.
+- New or modified keywords must be added to `src/hal/etc/schema.json`.
 - Never change the logic that moves the telescope, switches lamps, opens or closes shutters and the FFS, or checks that it is safe to do so (for example the position of the APOGEE gang connector or whether the robots are folded) without calling it out explicitly. The same applies to the order of the stages and to which ones run concurrently.
 - Cleanup stages always run, also when a macro fails or is cancelled, and must leave the system in a safe state.
 - Keep the code compatible with both observatories (APO and LCO). Some helpers are `None` or different at one of them (for example `ffs`, `tcc`, and `lamps`). Site-specific values belong in the configuration file, not in the code.

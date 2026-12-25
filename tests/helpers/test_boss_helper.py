@@ -17,6 +17,8 @@ import pytest_mock
 
 from clu import Command
 
+from hal.exceptions import HALError
+
 
 if TYPE_CHECKING:
     from hal.actor.actor import HALActor
@@ -64,3 +66,224 @@ async def test_time_remaining(
 
     await expose_task
     assert boss_helper.exposure_time_remaining == 0
+
+
+@pytest.mark.parametrize(
+    "state,reading_ok,is_exposing,is_reading",
+    [
+        ("IDLE", True, False, False),
+        ("ABORTED", True, False, False),
+        ("INTEGRATING", True, True, False),
+        ("READING", True, False, True),
+        ("READING", False, True, True),
+        ("PREREADING", True, False, True),
+    ],
+)
+async def test_exposure_state_apo(apo, state, reading_ok, is_exposing, is_reading):
+    boss = apo.actor.helpers.boss
+    apo.set("boss", "exposureState", state, 0.0, 0.0)
+
+    assert boss.is_exposing(reading_ok=reading_ok) is is_exposing
+    assert boss.is_reading() is is_reading
+
+
+@pytest.mark.parametrize(
+    "state,is_exposing",
+    [
+        (["IDLE"], False),
+        (["EXPOSING"], True),
+        (["IDLE", "READOUT_PENDING"], True),
+        (["READING"], True),
+    ],
+)
+async def test_is_exposing_lco(lco, state, is_exposing):
+    lco.set("yao", "sp2_status_names", *state)
+    assert lco.actor.helpers.boss.is_exposing() is is_exposing
+
+
+async def test_is_reading_lco(lco):
+    boss = lco.actor.helpers.boss
+
+    lco.set("yao", "sp2_status_names", "READING")
+    assert boss.is_reading()
+
+    lco.set("yao", "sp2_status_names", "IDLE", "READOUT_PENDING")
+    assert not boss.is_reading()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="BUG: at LCO is_reading() returns True when idle or exposing.",
+)
+@pytest.mark.parametrize("state", ["IDLE", "EXPOSING"])
+async def test_is_reading_lco_not_reading(lco, state):
+    lco.set("yao", "sp2_status_names", state)
+    assert not lco.actor.helpers.boss.is_reading()
+
+
+async def test_exposure_state_unknown(observatory):
+    boss = observatory.actor.helpers.boss
+    if observatory.actor.observatory == "APO":
+        observatory.set("boss", "exposureState", None, None, None)
+    else:
+        observatory.set("yao", "sp2_status_names", None)
+
+    with pytest.raises(ValueError, match="Unknown BOSS exposure state"):
+        boss.is_exposing()
+
+
+@pytest.mark.parametrize(
+    "kwargs,expected,time_limit",
+    [
+        ({"exp_time": 10}, "exposure science itime=10", 142),
+        ({"exp_type": "bias"}, "exposure bias", 132),
+        (
+            {"exp_time": 10, "exp_type": "arc", "readout": False},
+            "exposure arc itime=10 noreadout",
+            60,
+        ),
+    ],
+)
+async def test_expose_apo(apo, kwargs, expected, time_limit):
+    await apo.actor.helpers.boss.expose(apo.command, **kwargs)
+
+    assert apo.sent == [f"boss {expected}"]
+    assert apo.sent.kwargs[0]["time_limit"] == time_limit
+
+
+@pytest.mark.parametrize(
+    "kwargs,expected,time_limit",
+    [
+        ({"exp_time": 10}, "expose --object 10", 70),
+        ({"exp_type": "bias"}, "expose --bias", 60),
+        (
+            {"exp_time": 10, "exp_type": "arc", "readout": False},
+            "expose --arc 10 --no-readout",
+            35,
+        ),
+    ],
+)
+async def test_expose_lco(lco, kwargs, expected, time_limit):
+    await lco.actor.helpers.boss.expose(lco.command, **kwargs)
+
+    assert lco.sent == [f"yao {expected}"]
+    assert lco.sent.kwargs[0]["time_limit"] == time_limit
+
+
+async def test_expose_read_async(observatory):
+    boss = observatory.actor.helpers.boss
+
+    is_apo = observatory.actor.observatory == "APO"
+    readout = "boss exposure readout" if is_apo else "yao read"
+    readout_event = observatory.sent.block(readout)
+
+    await boss.expose(observatory.command, 10, read_async=True)
+    assert boss.readout_pending
+
+    # Cannot expose until the readout is complete.
+    with pytest.raises(HALError, match="a readout is pending"):
+        await boss.expose(observatory.command, 10)
+
+    readout_event.set()
+    await boss.readout(observatory.command)
+    assert not boss.readout_pending
+
+    if is_apo:
+        exposure = "boss exposure science itime=10 noreadout"
+    else:
+        exposure = "yao expose --object 10 --no-readout"
+    assert observatory.sent == [exposure, readout]
+
+
+async def test_expose_already_exposing(apo):
+    apo.set("boss", "exposureState", "INTEGRATING", 100.0, 50.0)
+
+    with pytest.raises(HALError, match="The camera is exposing"):
+        await apo.actor.helpers.boss.expose(apo.command, 10)
+
+
+async def test_readout_nothing_pending(apo):
+    boss = apo.actor.helpers.boss
+    await boss.expose(apo.command, 10)
+
+    with pytest.raises(HALError, match="No pending readout"):
+        await boss.readout(apo.command)
+
+
+async def test_clear_readout(apo):
+    boss = apo.actor.helpers.boss
+    apo.sent.block("boss exposure readout")
+
+    await boss.expose(apo.command, 10, read_async=True)
+    assert boss.readout_pending
+
+    boss.clear_readout()
+    assert not boss.readout_pending
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=TypeError,
+    reason="BUG: an exposure taken with readout=False cannot be read. The timeout "
+    "boss_readout does not exist and at LCO the command is sent to the boss actor.",
+)
+async def test_readout_after_expose_without_readout(observatory):
+    boss = observatory.actor.helpers.boss
+
+    await boss.expose(observatory.command, 10, readout=False)
+    await boss.readout(observatory.command)
+
+    is_apo = observatory.actor.observatory == "APO"
+    assert observatory.sent[-1] == ("boss exposure readout" if is_apo else "yao read")
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="BUG: the timer keeps running if the exposure fails, and then changes the "
+    "time remaining of the next exposure.",
+)
+async def test_expose_fails_stops_timer(apo):
+    boss = apo.actor.helpers.boss
+
+    apo.sent.fail("boss exposure")
+    with pytest.raises(HALError):
+        await boss.expose(apo.command, 1000)
+
+    timer = boss._exposure_time_remaining_timer
+    assert timer is None or timer.done()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="BUG: nothing is reported if an asynchronous readout fails before readout() "
+    "is called, for example after the last exposure.",
+)
+async def test_async_readout_failure_is_reported(apo):
+    apo.sent.fail("boss exposure readout")
+
+    await apo.actor.helpers.boss.expose(apo.command, 10, read_async=True)
+    await apo.clock.settle()
+    assert not apo.actor.helpers.boss.readout_pending
+
+    assert any(reply.flag in ["w", "e"] for reply in apo.actor.mock_replies)
+
+
+async def test_abort(observatory):
+    boss = observatory.actor.helpers.boss
+
+    assert await boss.abort(observatory.command) is True
+    assert observatory.sent == []
+    assert "No BOSS exposure to abort." in observatory.actor.mock_replies
+
+    if observatory.actor.observatory == "APO":
+        observatory.set("boss", "exposureState", "INTEGRATING", 100.0, 50.0)
+        expected = ["boss exposure abort", "boss clearExposure"]
+    else:
+        observatory.set("yao", "sp2_status_names", "EXPOSING")
+        expected = ["yao abort --reset", "yao mech close shutter"]
+
+    assert await boss.abort(observatory.command) is True
+    assert observatory.sent == expected
