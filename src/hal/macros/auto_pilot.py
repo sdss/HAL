@@ -265,9 +265,20 @@ class AutoPilotMacro(Macro):
         readout = config["durations"]["boss"][self.actor.observatory]["readout"]
         total_time = (exptime + flushing + readout) * count - readout
 
+        # Only expose the enabled instruments.
+        enabled_instruments = config["enabled_instruments"]
+        expose_stages: list[StageType] = [
+            f"expose_{instrument}"
+            for instrument in ["boss", "apogee"]
+            if instrument in enabled_instruments
+        ]
+        if len(expose_stages) == 0:
+            raise MacroError("No instruments are enabled. Cannot expose.")
+
         # Reset the exposure macro to update ETR but do not start the exposures yet.
         expose_macro.reset(
             self.command,
+            expose_stages,
             count_boss=count,
             count_apogee=count,
             boss_exptime=exptime,
@@ -286,6 +297,11 @@ class AutoPilotMacro(Macro):
         self._auto_pilot_message("Exposing cameras")
         if not await expose_macro.run():
             raise MacroError("Expose failed during auto mode.")
+
+        # Cancelled macros do not fail. Do not continue with the next design.
+        if expose_macro.cancelled:
+            self._auto_pilot_message("Expose was cancelled. Stopping auto-pilot.", "w")
+            self.cancel(now=False)
 
     async def cleanup(self):
         """Cleans up after the auto pilot."""

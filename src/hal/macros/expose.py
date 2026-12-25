@@ -444,6 +444,7 @@ class ExposeMacro(Macro):
         """Reset the exposure status."""
 
         self.expose_helper = ExposeHelper(self, **opts)
+        self.configuration = None
 
         # An event blocker for when we wait to pause the execution of the macro.
         if not self._pause_event.is_set():
@@ -526,6 +527,10 @@ class ExposeMacro(Macro):
         # This is useful in cases where the goto failed and it was manually completed.
         if self.helpers.jaeger.configuration:
             self.helpers.jaeger.configuration.goto_complete = True
+
+        # Keep track of the configuration that we are going to observe. A new one may
+        # be loaded before the exposures finish.
+        self.configuration = self.helpers.jaeger.configuration
 
         # Tell the helper that we're about to start exposing.
         await self.expose_helper.start()
@@ -611,7 +616,15 @@ class ExposeMacro(Macro):
             else:
                 self.command.warning("BOSS exposure is running. Not cancelling it.")
 
-        if not self.failed and not self.cancelled and self.configuration:
+        helper = self.expose_helper
+        has_exposed = any(exp.done for exp in [*helper.boss_exps, *helper.apogee_exps])
+
+        if (
+            not self.failed
+            and not self.cancelled
+            and self.configuration
+            and has_exposed
+        ):
             self.configuration.observed = True
 
     async def _pause(self):

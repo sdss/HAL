@@ -38,7 +38,7 @@ class GuiderStatus(Flag):
     WAITING = 1 << 6
     UNKNOWN = 1 << 10
 
-    NON_IDLE = EXPOSING | PROCESSING | CORRECTING | STOPPING | WAITING | UNKNOWN
+    NON_IDLE = EXPOSING | PROCESSING | CORRECTING | STOPPING | WAITING
 
 
 class ChernoHelper(HALHelper):
@@ -63,7 +63,7 @@ class ChernoHelper(HALHelper):
             self.status = GuiderStatus.UNKNOWN
 
     def is_guiding(self):
-        """Returns `True` if the guider is not idle."""
+        """Returns `True` if the guider is not idle. An unknown status is not guiding."""
 
         return bool(self.status & GuiderStatus.NON_IDLE)
 
