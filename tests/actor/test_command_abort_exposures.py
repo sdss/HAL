@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from hal import config
 from hal.exceptions import HALError
 
 
@@ -98,3 +99,16 @@ async def test_abort_exposures_abort_fails_unknown(
     assert cmd.status.did_fail
     error = cmd.replies[-1].message["error"]
     assert "Unknown error" in error
+
+
+async def test_abort_exposures_never_idle(actor: HALActor, mocker: MockerFixture):
+    """The command fails if the cameras do not become idle."""
+
+    mocker.patch.dict(config["timeouts"], {"abort_exposures": 0.1})
+    mocker.patch.object(actor.helpers.apogee, "is_exposing", return_value=True)
+    mocker.patch.object(actor.helpers.boss, "is_exposing", return_value=False)
+
+    cmd = await actor.invoke_mock_command("abort-exposures")
+
+    assert cmd.status.did_fail
+    assert "The cameras are not idle after" in cmd.replies.get("error")

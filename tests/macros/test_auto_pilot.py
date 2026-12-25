@@ -127,6 +127,7 @@ async def test_auto_pilot_expose_time(
         count_apogee=1,
         boss_exptime=exptime,
         apogee_exptime=exptime,
+        initial_apogee_dither="A",
     )
 
 
@@ -523,3 +524,23 @@ async def test_failure_cancels_preload(observatory, macro):
     if task:
         task.cancel()
     assert done
+
+
+@pytest.mark.parametrize(
+    "position,expected", [("A", "AB"), ("B", "BA"), ("?", "AB"), (None, "AB")]
+)
+async def test_expose_starts_at_current_dither(
+    observatory, macro, mocker, position, expected
+):
+    observatory.set_guider(2)
+    observatory.set_rms(1)
+    observatory.set("apogee", "ditherPosition", 13.0, position)
+
+    expose = observatory.actor.helpers.macros["expose"]
+    mocker.patch.object(expose, "run", return_value=True)
+
+    await macro.expose()
+    await macro._cancel_preload_task()
+
+    exposures = expose.expose_helper.apogee_exps
+    assert "".join(exp.dither_position for exp in exposures) == expected

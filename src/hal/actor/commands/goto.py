@@ -25,9 +25,13 @@ __all__ = ["gotoStow"]
 async def goto_position(command: HALCommandType, name: str):
     """Go to position."""
 
+    tcc = command.actor.helpers.tcc
+    if tcc is None:
+        observatory = command.actor.observatory
+        return command.fail(f"The goto commands are not available at {observatory}.")
+
     try:
-        assert command.actor.helpers.tcc, "TCC helper not available."
-        await command.actor.helpers.tcc.goto_position(command, name)
+        await tcc.goto_position(command, name)
     except HALError as err:
         return command.fail(f"Goto position failed with error: {err}")
 

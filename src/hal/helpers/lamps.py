@@ -182,13 +182,13 @@ class LampsHelperAPO(HALHelper):
         while True:
             if all(done_lamps):
                 if state is False:
-                    if len(lamps) > 0:
+                    if len(lamps) > 1:
                         command.info(f"Lamps {','.join(lamps)} are off.")
                     else:
                         command.info(f"Lamp {','.join(lamps)} is off.")
                     return
                 elif all(warmed):
-                    if len(lamps) > 0:
+                    if len(lamps) > 1:
                         command.info(f"Lamps {','.join(lamps)} are on and warmed up.")
                     else:
                         command.info(f"Lamp {','.join(lamps)} is on and warmed up.")

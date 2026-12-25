@@ -43,4 +43,6 @@ async def test_goto_lco(lco):
     cmd = await lco.actor.invoke_mock_command("gotoStow")
 
     assert cmd.status.did_fail
+    error = "The goto commands are not available at LCO."
+    assert cmd.replies.get("error") == error
     assert lco.sent == []

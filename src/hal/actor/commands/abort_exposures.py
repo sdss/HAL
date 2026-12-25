@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from clu.parsers.click import unique
 
+from hal import config
 from hal.macros.expose import ExposeMacro
 
 from . import hal_command_parser
@@ -71,6 +72,10 @@ async def abort_exposures(command: HALCommandType):
             continue
 
     command.info("Waiting until cameras are idle.")
-    await wait_until_idle(command)
+    timeout = config["timeouts"]["abort_exposures"]
+    try:
+        await asyncio.wait_for(wait_until_idle(command), timeout)
+    except TimeoutError:
+        return command.fail(f"The cameras are not idle after {timeout:.0f} seconds.")
 
     return command.finish(text="Exposures have been aborted.")

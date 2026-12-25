@@ -34,6 +34,7 @@ timeouts:
   boss_icc_readout: 82.0
   boss_yao_readout: 35.0
   expose: 25.0
+  abort_exposures: 120.0
   slew: 300.0
   hartmann: 260.
   fvc: 300.
@@ -169,7 +170,6 @@ macros:
           LCO: 900
 
   auto_pilot:
-    guider_time: 15
     min_rms: 3.0
     count: 1
     preload_ahead_time: 300

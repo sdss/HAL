@@ -59,6 +59,14 @@
   * `apogee` and `boss` can now be bypassed.
   * The APOGEE gang connector is not considered at the cartridge if the MCP reports `Disconnected w FPI`. `expose` and the APOGEE dome flat fail in that case.
   * `expose --count-apogee N` without `--count-boss` takes the same number of BOSS exposures, as `--count N`. Previously, it did not take any BOSS exposures. Use `--no-boss` to expose only APOGEE.
+* [#76](https://github.com/sdss/hal/pull/76):
+  * `abort-exposures` fails if the cameras are not idle after 120 seconds (`timeouts.abort_exposures`). Previously, it waited forever.
+  * The `gotoStow`, `gotoAll60`, `gotoStow60`, and `gotoInstrumentChange` commands fail with a clear message at LCO.
+  * The auto-pilot starts exposing APOGEE at the current dither position, as `expose`. Previously, it always started at A.
+  * `expose` starts at dither position A if the current position is not A or B. Previously, it failed.
+  * Report when a task that a macro runs in the background fails, for example turning off the lamps or closing the APOGEE shutter.
+  * Fix the messages when slewing with a fixed rotator angle or position, when turning on or off a single lamp, and some typos.
+  * Remove the `guider_time` option of the auto-pilot, which was not used.
 
 ### 💥 Breaking changes
 

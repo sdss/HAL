@@ -179,8 +179,9 @@ async def test_set_dither_position(apo, apogee):
     assert apo.sent == ["apogee dither namedpos=A", "apogee dither namedpos=B"]
 
 
-async def test_set_dither_position_unknown(apo, apogee):
-    apo.set("apogee", "ditherPosition", None, None)
+@pytest.mark.parametrize("position", [(None, None), (15.2, "?")])
+async def test_set_dither_position_unknown(apo, apogee, position):
+    apo.set("apogee", "ditherPosition", *position)
     assert apogee.get_dither_position() is None
 
     await apogee.set_dither_position(apo.command, "A")
