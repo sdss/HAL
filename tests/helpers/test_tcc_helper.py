@@ -92,13 +92,9 @@ async def test_do_slew_bad_coordinates(apo, tcc, kwargs, message):
     assert apo.sent == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KeyError,
-    reason="BUG: offsets fail if rot is not provided, although only alt/az are needed.",
-)
 async def test_do_slew_offset_without_rot(apo, tcc):
     await tcc.do_slew(apo.command, {"alt": 3600, "az": 1800}, offset=True)
+    assert apo.sent == ["tcc offset guide 0.5,1,0 /computed"]
 
 
 async def test_do_slew_axes_not_clear(apo, tcc):
@@ -165,14 +161,13 @@ async def test_axes_are_clear(apo, tcc):
     assert tcc.axes_are_clear()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TypeError,
-    reason="BUG: axes_are_clear() raises an error if the altitude is unknown.",
-)
 async def test_axes_are_clear_unknown_altitude(apo, tcc):
     apo.set("tcc", "axePos", None, None, None)
     assert tcc.axes_are_clear() is False
+
+    with pytest.raises(HALError, match="Some axes are not clear"):
+        await tcc.goto_position(apo.command, "stow")
+    assert apo.sent == []
 
 
 async def test_check_axes_status(apo, tcc):
@@ -206,18 +201,15 @@ async def test_axis_init(apo, tcc, altitude, expected):
     assert apo.sent == ["tcc axis status", f"tcc {expected}"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: axis_init() always sends the command because it compares the keyword, "
-    "and not its value, with the name of the owner of the semaphore.",
-)
 async def test_axis_init_not_needed(apo, tcc):
     assert await tcc.axis_init(apo.command) is True
     assert apo.sent == ["tcc axis status"]
 
 
 async def test_axis_init_fails(apo, tcc):
+    # The axis init is only sent if the axes are not clear.
+    apo.set("tcc", "azStat", 0.0, 0.0, 0.0, 1)
+
     apo.sent.fail("tcc axis init")
     with pytest.raises(HALError, match="check and clear interlocks"):
         await tcc.axis_init(apo.command)

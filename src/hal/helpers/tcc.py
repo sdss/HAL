@@ -104,7 +104,7 @@ class TCCHelper(HALHelper):
         if sem is False:
             raise HALError("Failed getting the semaphore information.")
 
-        if sem == "TCC:0:0" and self.axes_are_clear():
+        if sem[0] == "TCC:0:0" and self.axes_are_clear():
             command.debug(
                 text="Axes clear and TCC has semaphore. "
                 "No axis init needed, so none sent."
@@ -221,12 +221,12 @@ class TCCHelper(HALHelper):
             )
             return True
 
-        axes = [ax for ax in axes if ax != "alt" or self.below_alt_limit() is False]
         try:
+            axes = [ax for ax in axes if ax != "alt" or self.below_alt_limit() is False]
             tcc_model = self.actor.models["tcc"]
             return all((tcc_model[f"{axis}Stat"][3] == 0) for axis in axes)
         except TypeError:
-            # Some axisStat is unknown (and thus None)
+            # The altitude or some axisStat is unknown (and thus None)
             return False
 
     def below_alt_limit(self) -> bool:
@@ -348,7 +348,7 @@ class TCCHelper(HALHelper):
                 # In arcsec
                 alt = coords["alt"] or 0.0
                 az = coords["az"] or 0.0
-                rot = coords["rot"] or 0.0
+                rot = coords.get("rot") or 0.0
 
                 command.info(text=f"Offseting alt={alt:.3f}, az={az:.3f}")
 

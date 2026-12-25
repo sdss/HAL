@@ -50,22 +50,18 @@ async def test_partially_open(apo, ffs):
     assert not ffs.all_closed()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason="BUG: fails if the status of only some of the petals is unknown.",
-)
 async def test_some_petals_unknown(apo, ffs):
     apo.set("mcp", "ffsStatus", *["10"] * 7, None)
 
     assert ffs.get_values() == [FFSStatus.OPEN] * 7 + [FFSStatus.UNKNWON]
+    assert not ffs.all_open()
+
+    # The FFS are commanded if any of the petals is unknown.
+    await ffs.open(apo.command)
+    assert apo.sent == ["mcp ffs.open"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: the FFS timeout in the configuration file is not used.",
-)
 async def test_timeout(apo, ffs):
     await ffs.open(apo.command)
-    assert apo.sent.kwargs[0].get("time_limit") == 30
+    await ffs.close(apo.command)
+    assert [kwargs.get("time_limit") for kwargs in apo.sent.kwargs] == [30, 30]
