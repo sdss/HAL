@@ -521,7 +521,8 @@ class GotoFieldAPOMacro(_GotoFieldBaseMacro):
         command_off: bool = False
         lamp_status = self.helpers.lamps.list_status()
         for name, ls in lamp_status.items():
-            if ls[1] is not False:
+            # Also turn off lamps that have been commanded on but are not on yet.
+            if ls[0] is not False or ls[1] is not False:
                 self.command.warning(f"Lamp {name} is on, will turn off.")
                 command_off = True
 
@@ -583,7 +584,8 @@ class GotoFieldAPOMacro(_GotoFieldBaseMacro):
                         wait = max(wait, LampsHelperAPO.WARMUP[lamp])
 
                 elif mode == "arcs" and lamp_status[lamp][3] is False:
-                    elapsed = lamp_status[lamp][2]
+                    # If the lamp is not on yet, the elapsed time is not relevant.
+                    elapsed = lamp_status[lamp][2] if lamp_status[lamp][1] else 0.0
                     wait_lamp = LampsHelperAPO.WARMUP[lamp] - elapsed
                     wait = max(wait, wait_lamp)
 

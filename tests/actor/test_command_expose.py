@@ -197,34 +197,40 @@ async def test_command_expose_with_run(actor: HALActor, mock_run):
 
 
 async def test_command_expose_modify(actor: HALActor, mock_run, mocker):
-    async def sleep(*args, **kwargs):
-        await asyncio.sleep(0.2)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def expose(*args, **kwargs):
+        started.set()
+        await release.wait()
 
     helpers = actor.helpers
 
     expose_macro = helpers.macros["expose"]
     assert isinstance(expose_macro, ExposeMacro)
 
-    helpers.apogee.expose = mocker.AsyncMock(side_effect=sleep)
-    helpers.boss.expose = mocker.AsyncMock(side_effect=sleep)
-
-    asyncio.get_running_loop().call_later(
-        0.2,
-        actor.invoke_mock_command,
-        "expose -m -c 2",
-    )
+    helpers.apogee.expose = mocker.AsyncMock(side_effect=expose)
+    helpers.boss.expose = mocker.AsyncMock(side_effect=expose)
 
     cmd = actor.invoke_mock_command("expose")
-    await asyncio.sleep(0.1)
+    await asyncio.wait_for(started.wait(), timeout=10)
 
     assert len(expose_macro.expose_helper.boss_exps) == 1
     assert len(expose_macro.expose_helper.apogee_exps) == 2
 
+    # Modify the macro while the first exposures are running.
+    modify_cmd = await actor.invoke_mock_command("expose -m -c 2")
+    assert modify_cmd.status.did_succeed
+
+    release.set()
     await cmd
     assert cmd.status.did_succeed
 
     assert len(expose_macro.expose_helper.boss_exps) == 2
     assert len(expose_macro.expose_helper.apogee_exps) == 4
+
+    assert helpers.boss.expose.call_count == 2
+    assert helpers.apogee.expose.call_count == 4
 
 
 async def test_command_expose_bright_design(
