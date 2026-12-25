@@ -36,6 +36,11 @@
   * Scripts can have blank lines.
   * Scripts now fail if any of the steps fails. The remaining steps are still executed.
   * At APO, fail if a lamp does not turn on or off after 60 seconds (`timeouts.lamps_state`). Previously, `hal` waited forever.
+* [#72](https://github.com/sdss/hal/pull/72):
+  * At APO, do not command off lamps that are already off.
+  * Handle the case in which the status of only some of the FFS petals is unknown.
+  * Opening or closing the FFS now fails after 30 seconds (`timeouts.ffs`). Previously, the timeout was not used.
+  * Fix errors in the TCC helper if the altitude is unknown or if an offset does not include the rotator, and do not send `axis init` if it is not needed.
 
 ### 💥 Breaking changes
 

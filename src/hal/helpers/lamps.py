@@ -46,6 +46,17 @@ class LampsHelperAPO(HALHelper):
             time_limit=config["timeouts"]["lamps"],
         )
 
+    @staticmethod
+    def _is_at_state(status: tuple[bool, bool, float, bool], state: bool) -> bool:
+        """Checks if a lamp is on and warmed up, or has been commanded off and is off."""
+
+        commanded_on, is_on, _, warmed = status
+
+        if state is True:
+            return commanded_on and warmed
+
+        return not commanded_on and not is_on
+
     async def all_off(self, command: HALCommandType, force: bool = False):
         """Turn off all the lamps."""
 
@@ -53,7 +64,7 @@ class LampsHelperAPO(HALHelper):
 
         tasks = []
         for lamp in self.LAMPS:
-            if force is False and status[lamp][0] is False and status[lamp][-1] is True:
+            if force is False and self._is_at_state(status[lamp], False):
                 continue
             tasks.append(self.turn_lamp(command, lamp, False, force=force))
 
@@ -144,7 +155,7 @@ class LampsHelperAPO(HALHelper):
         turn_off_tasks = []
         for ll in self.LAMPS:
             if ll in lamps:
-                if force is False and status[ll][0] is state and status[ll][-1] is True:
+                if force is False and self._is_at_state(status[ll], state):
                     pass
                 else:
                     tasks.append(self._command_one(command, ll, state))

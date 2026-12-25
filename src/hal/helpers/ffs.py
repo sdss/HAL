@@ -35,10 +35,13 @@ class FFSHelper(HALHelper):
         """Returns the FFS status flags."""
 
         values = self.actor.models["mcp"]["ffsStatus"].value
-        if len(values) == 0 or all(value is None for value in values):
+        if len(values) == 0:
             return [FFSStatus.UNKNWON] * 8
 
-        return [FFSStatus(value) for value in values]
+        return [
+            FFSStatus(value) if value is not None else FFSStatus.UNKNWON
+            for value in values
+        ]
 
     def all_closed(self):
         """Returns `True` if all the petals are closed."""
@@ -56,7 +59,9 @@ class FFSHelper(HALHelper):
         if self.all_open():
             return
 
-        return await self._send_command(command, "mcp", "ffs.open")
+        return await self._send_command(
+            command, "mcp", "ffs.open", time_limit=self.TIMEOUT
+        )
 
     async def close(self, command: HALCommandType):
         """Close all the petals."""
@@ -64,7 +69,9 @@ class FFSHelper(HALHelper):
         if self.all_closed():
             return
 
-        return await self._send_command(command, "mcp", "ffs.close")
+        return await self._send_command(
+            command, "mcp", "ffs.close", time_limit=self.TIMEOUT
+        )
 
 
 class FFSStatus(enum.Enum):

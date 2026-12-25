@@ -115,15 +115,25 @@ async def test_all_off(apo, lamps):
     assert not any(lamp[0] for lamp in lamps.list_status().values())
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: lamps that are already off are always commanded off, because the "
-    "check requires them to be warmed up.",
-)
 async def test_all_off_already_off(apo, lamps):
     await lamps.all_off(apo.command)
     assert apo.sent == []
+
+    await lamps.turn_lamp(apo.command, "Ne", False)
+    assert apo.sent == []
+
+    await lamps.all_off(apo.command, force=True)
+    assert set(apo.sent) == {"mcp ff_off", "mcp hgcd_off", "mcp ne_off"}
+
+
+@pytest.mark.parametrize("commanded,on", [(True, False), (False, True)])
+async def test_all_off_changing_state(apo, lamps, commanded, on):
+    """Lamps that are turning on or off are commanded off."""
+
+    apo.set_lamp("Ne", commanded, on=on)
+
+    await lamps.all_off(apo.command)
+    assert apo.sent == ["mcp ne_off"]
 
 
 async def test_turn_lamp_on_delayed_status(apo, lamps):
