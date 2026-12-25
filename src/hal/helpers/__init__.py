@@ -31,6 +31,14 @@ class HALHelper:
     def __init__(self, actor: HALActor):
         self.actor = actor
 
+    @property
+    def bypassed(self) -> bool:
+        """Returns `True` if the helper is bypassed and does not send commands."""
+
+        bypasses = self.actor.helpers.bypasses
+
+        return bool(self.name and self.name in bypasses) or ("all" in bypasses)
+
     async def _send_command(
         self,
         command: HALCommandType,
@@ -41,10 +49,8 @@ class HALHelper:
     ):
         """Sends a command to a target."""
 
-        bypasses = self.actor.helpers.bypasses
-
         # If the helper is bypassed, just returns a fake done command.
-        if (self.name and self.name in bypasses) or ("all" in bypasses):
+        if self.bypassed:
             command.warning(f"Bypassing command '{target} {cmd_str}'")
             cmd = Command()
             cmd.set_status(CommandStatus.DONE)

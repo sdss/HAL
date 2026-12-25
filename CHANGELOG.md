@@ -41,6 +41,14 @@
   * Handle the case in which the status of only some of the FFS petals is unknown.
   * Opening or closing the FFS now fails after 30 seconds (`timeouts.ffs`). Previously, the timeout was not used.
   * Fix errors in the TCC helper if the altitude is unknown or if an offset does not include the rotator, and do not send `axis init` if it is not needed.
+* [#73](https://github.com/sdss/hal/pull/73):
+  * At APO, `goto-field` fails if the arc lamps do not turn on, instead of taking the arc or Hartmann without them.
+  * The `lamps` bypass now also skips waiting for the lamps to turn on.
+  * The auto-pilot stops if a BOSS readout fails.
+  * A design is not marked as observed if its last BOSS readout fails.
+  * If BOSS is disabled, the auto-pilot exposes APOGEE for the same time as when both instruments are enabled (about 450 seconds per dither). Previously, the exposures were twice as long.
+  * The `tcc` bypass now also applies to the `lcotcc` commands at LCO.
+  * Use the `slew_offsets` in the configuration file, which were ignored. The rotator offset at LCO is now zero, so the pointing does not change.
 
 ### 💥 Breaking changes
 

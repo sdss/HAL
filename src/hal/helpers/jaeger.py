@@ -42,6 +42,7 @@ class Configuration:
     is_rm_field: bool = False
     new_field: bool = True
     observed: bool = False
+    readout_failed: bool = False
     goto_complete: bool = False
     design_mode: str | None = None
 
@@ -59,6 +60,23 @@ class Configuration:
 
         assert self.actor
         self.actor.write("w", error=message)
+
+    def mark_observed(self):
+        """Marks the configuration as observed, unless a BOSS readout has failed."""
+
+        self.observed = not self.readout_failed
+
+    def mark_readout_failed(self):
+        """Marks the configuration as not observed because a BOSS readout failed."""
+
+        self.readout_failed = True
+        self.observed = False
+
+        self.actor.write(
+            "w",
+            text=f"Design {self.design_id} (configuration {self.configuration_id}) "
+            "is not marked as observed because the BOSS readout failed.",
+        )
 
     def check_db(self):
         """Checks the database connection or tries to recreate it."""

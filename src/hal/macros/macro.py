@@ -585,7 +585,8 @@ class Macro:
         """Sends a command to an actor. Raises `.MacroError` if it fails.
 
         If the actor is bypassed, the command is not sent and a fake, successful
-        command without replies is returned.
+        command without replies is returned. The ``tcc`` bypass also applies to the
+        ``lcotcc`` actor.
 
         Parameters
         ----------
@@ -604,7 +605,8 @@ class Macro:
             raise MacroError("A command is required to use send_command().")
 
         bypasses = self.command.actor.helpers.bypasses
-        if target in bypasses or "all" in bypasses:
+        bypass_name = "tcc" if target == "lcotcc" else target
+        if bypass_name in bypasses or "all" in bypasses:
             self.command.warning(f"Bypassing command '{target} {command_string}'")
             bypassed = Command()
             bypassed.set_status(CommandStatus.DONE)

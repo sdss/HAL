@@ -77,6 +77,17 @@ async def test_command_auto_pilot(actor: HALActor, mock_auto_pilot):
     assert cmd.status.did_succeed
 
 
+async def test_command_auto_pilot_ignores_previous_readout_error(
+    actor: HALActor,
+    mock_auto_pilot,
+):
+    actor.helpers.boss.readout_error = "previous error"
+
+    cmd = await actor.invoke_mock_command("auto-pilot")
+    assert cmd.status.did_succeed
+    assert actor.helpers.boss.readout_error is None
+
+
 async def test_command_auto_pilot_add_hartmann(
     actor: HALActor,
     mock_auto_pilot,

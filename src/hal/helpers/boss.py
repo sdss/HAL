@@ -9,6 +9,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
+from functools import partial
 
 from typing import TYPE_CHECKING
 
@@ -35,6 +37,12 @@ class BOSSHelper(SpectrographHelper):
 
     def __init__(self, actor: HALActor):
         super().__init__(actor)
+
+        #: Error of the last asynchronous readout that failed. It is not cleared by new
+        #: exposures or readouts.
+        self.readout_error: str | None = None
+
+        self._on_readout_failed: Callable[[], None] | None = None
 
     @property
     def readout_pending(self) -> bool:
@@ -117,8 +125,13 @@ class BOSSHelper(SpectrographHelper):
         exp_type: str = "science",
         readout: bool = True,
         read_async: bool = False,
+        on_readout_failed: Callable[[], None] | None = None,
     ):
-        """Exposes BOSS. If ``readout=False``, does not read the exposure."""
+        """Exposes BOSS. If ``readout=False``, does not read the exposure.
+
+        ``on_readout_failed`` is called if ``read_async=True`` and the readout fails.
+
+        """
 
         # At LCO the controller rejects new exposures while it is reading.
         reading_ok = self.actor.observatory == "APO"
@@ -130,6 +143,7 @@ class BOSSHelper(SpectrographHelper):
 
         # Forget the readout of the previous exposure.
         self.__readout_task = None
+        self._on_readout_failed = on_readout_failed
 
         self._start_timer(exp_time)
 
@@ -188,7 +202,9 @@ class BOSSHelper(SpectrographHelper):
         if readout is True and read_async is True:
             # We use a _send_command because readout cannot await on itself.
             self.__readout_task = asyncio.create_task(self._send_readout(command))
-            self.__readout_task.add_done_callback(self._report_readout_failure)
+            self.__readout_task.add_done_callback(
+                partial(self._report_readout_failure, self._on_readout_failed)
+            )
             return
 
         self.__readout_pending = not readout
@@ -227,7 +243,9 @@ class BOSSHelper(SpectrographHelper):
         if readout is True and read_async is True:
             # We use a _send_command because readout cannot await on itself.
             self.__readout_task = asyncio.create_task(self._send_readout(command))
-            self.__readout_task.add_done_callback(self._report_readout_failure)
+            self.__readout_task.add_done_callback(
+                partial(self._report_readout_failure, self._on_readout_failed)
+            )
             return
 
         self.__readout_pending = not readout
@@ -251,7 +269,11 @@ class BOSSHelper(SpectrographHelper):
             time_limit=25.0 + config["timeouts"][timeout],
         )
 
-    def _report_readout_failure(self, task: asyncio.Task):
+    def _report_readout_failure(
+        self,
+        on_readout_failed: Callable[[], None] | None,
+        task: asyncio.Task,
+    ):
         """Reports if an asynchronous readout has failed.
 
         The readout may not be awaited, and the command that started it can be done by
@@ -260,7 +282,11 @@ class BOSSHelper(SpectrographHelper):
         """
 
         if not task.cancelled() and (error := task.exception()):
+            self.readout_error = str(error)
             self.actor.write("e", error=f"BOSS readout failed: {error}")
+
+            if on_readout_failed:
+                on_readout_failed()
 
     async def readout(self, command: HALCommandType):
         """Reads a pending readout."""
