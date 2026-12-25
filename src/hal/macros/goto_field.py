@@ -461,9 +461,7 @@ class GotoFieldAPOMacro(_GotoFieldBaseMacro):
             raise HALError("Some axes are not clear. Cannot continue.")
 
         # The fixed position at which to slew for the FVC loop.
-        alt = self.config["fvc"]["alt"]
-        az = self.config["fvc"]["az"]
-        rot = self.config["fvc"]["rot"]
+        alt, az, rot = self._get_fvc_position()
         keep_offsets = self.config["keep_offsets"]
 
         if self.config["fixed_rot"] is False:
@@ -496,6 +494,21 @@ class GotoFieldAPOMacro(_GotoFieldBaseMacro):
 
         self.command.info("Halting the rotator.")
         await self.helpers.tcc.axis_stop(self.command, axis="rot")
+
+    def _get_fvc_position(self) -> tuple[float, float, float]:
+        """Returns the alt/az/rot position for the FVC loop.
+
+        Uses the values in the configuration file unless they have been overridden
+        for this run with the options ``fvc_alt``, ``fvc_az``, and ``fvc_rot``.
+
+        """
+
+        position: list[float] = []
+        for axis in ["alt", "az", "rot"]:
+            override = self.config[f"fvc_{axis}"]
+            position.append(self.config["fvc"][axis] if override is None else override)
+
+        return position[0], position[1], position[2]
 
     async def reslew(self):
         """Re-slew to field."""

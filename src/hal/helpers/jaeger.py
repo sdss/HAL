@@ -230,6 +230,10 @@ class JaegerHelper(HALHelper):
             new.loaded = True
             new.configuration_id = configuration_id
             new.cloned = is_cloned
+
+            # The field is unknown if the database failed when the design was preloaded.
+            if new.field_id is None:
+                new.field_id = field_id
         else:
             new = Configuration(
                 self.actor,
@@ -244,7 +248,9 @@ class JaegerHelper(HALHelper):
         user_message = f"New configuration: design_id={design_id}, field_id={field_id}."
 
         if current:
-            if current.goto_complete and current.field_id == new.field_id:
+            # Two unknown fields are not the same field.
+            same_field = new.field_id is not None and current.field_id == new.field_id
+            if current.goto_complete and same_field:
                 new.new_field = False
                 user_message += " This is a repeat field design."
 
