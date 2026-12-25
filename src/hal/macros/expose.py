@@ -462,7 +462,9 @@ class ExposeMacro(Macro):
         if do_apogee and self.helpers.apogee.is_exposing():
             raise MacroError("APOGEE is already exposing.")
 
-        if do_boss and self.helpers.boss.is_exposing():
+        # At LCO the controller rejects new exposures while it is reading.
+        reading_ok = self.command.actor.observatory == "APO"
+        if do_boss and self.helpers.boss.is_exposing(reading_ok=reading_ok):
             raise MacroError("BOSS is already exposing.")
 
         at_cartridge = self.command.actor.helpers.apogee.gang_helper.at_cartridge()
@@ -600,20 +602,22 @@ class ExposeMacro(Macro):
 
         # Close the APOGEE cold shutter.
         if "expose_apogee" in self.flat_stages:
+            # Always command the shutter, even if it is reported as closed.
             self.command.info("Closing APOGEE shutter.")
             await self.helpers.apogee.shutter(
                 self.command,
                 open=False,
                 shutter="apogee",
+                force=True,
             )
 
             if self.helpers.apogee.is_exposing():
                 self.command.warning("APOGEE exposure is running. Not cancelling it.")
 
-        if "expose_boss" in self.flat_stages and self.helpers.boss.is_exposing():
+        if "expose_boss" in self.flat_stages:
             if self.helpers.boss.is_reading():
                 self.command.info("BOSS is reading.")
-            else:
+            elif self.helpers.boss.is_exposing():
                 self.command.warning("BOSS exposure is running. Not cancelling it.")
 
         helper = self.expose_helper

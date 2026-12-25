@@ -12,8 +12,6 @@ import asyncio
 
 from typing import TYPE_CHECKING
 
-from sdsstools.utils import cancel_task
-
 from hal import config
 from hal.exceptions import HALError
 
@@ -39,14 +37,17 @@ class BOSSHelper(SpectrographHelper):
         super().__init__(actor)
 
     @property
-    def readout_pending(self):
+    def readout_pending(self) -> bool:
         """True if an exposure readout is pending."""
 
-        return (
-            self.__readout_pending
-            and self.__readout_task
-            and not self.__readout_task.done()
-        )
+        if not self.__readout_pending:
+            return False
+
+        # The exposure was taken without readout and nobody has started reading it.
+        if self.__readout_task is None:
+            return True
+
+        return not self.__readout_task.done()
 
     def clear_readout(self):
         """Clears any pending readouts."""
@@ -73,7 +74,11 @@ class BOSSHelper(SpectrographHelper):
             return exposure_state
 
     def is_exposing(self, reading_ok: bool = True):
-        """Returns `True` if the BOSS spectrograph is currently exposing."""
+        """Returns `True` if the BOSS spectrograph is currently exposing.
+
+        If ``reading_ok=True``, reading the detector does not count as exposing.
+
+        """
 
         state = self.get_exposure_state()
 
@@ -84,6 +89,8 @@ class BOSSHelper(SpectrographHelper):
                 return False
         else:
             if "IDLE" in state.value and "READOUT_PENDING" not in state.value:
+                return False
+            if reading_ok and self.is_reading():
                 return False
 
         return True
@@ -97,7 +104,8 @@ class BOSSHelper(SpectrographHelper):
             if state in ["reading", "prereading"]:
                 return True
         else:
-            if "READING" in state.value or "READOUT_PENDING" not in state.value:
+            # After reading the detector the controller fetches the buffer.
+            if "READING" in state.value or "FETCHING" in state.value:
                 return True
 
         return False
@@ -112,32 +120,38 @@ class BOSSHelper(SpectrographHelper):
     ):
         """Exposes BOSS. If ``readout=False``, does not read the exposure."""
 
-        if self.readout_pending is not False or self.is_exposing():
+        # At LCO the controller rejects new exposures while it is reading.
+        reading_ok = self.actor.observatory == "APO"
+
+        if self.readout_pending or self.is_exposing(reading_ok=reading_ok):
             raise HALError(
                 "Cannot expose. The camera is exposing or a readout is pending."
             )
 
-        self._exposure_time_remaining = exp_time
-        self._exposure_time_remaining_timer = asyncio.create_task(self._timer())
+        # Forget the readout of the previous exposure.
+        self.__readout_task = None
 
-        if self.actor.observatory == "APO":
-            await self._expose_boss_icc(
-                command,
-                exp_time=exp_time,
-                exp_type=exp_type,
-                readout=readout,
-                read_async=read_async,
-            )
-        else:
-            await self._expose_yao(
-                command,
-                exp_time=exp_time,
-                exp_type=exp_type,
-                readout=readout,
-                read_async=read_async,
-            )
+        self._start_timer(exp_time)
 
-        await cancel_task(self._exposure_time_remaining_timer)
+        try:
+            if self.actor.observatory == "APO":
+                await self._expose_boss_icc(
+                    command,
+                    exp_time=exp_time,
+                    exp_type=exp_type,
+                    readout=readout,
+                    read_async=read_async,
+                )
+            else:
+                await self._expose_yao(
+                    command,
+                    exp_time=exp_time,
+                    exp_type=exp_type,
+                    readout=readout,
+                    read_async=read_async,
+                )
+        finally:
+            await self._stop_timer()
 
     async def _expose_boss_icc(
         self,
@@ -173,14 +187,7 @@ class BOSSHelper(SpectrographHelper):
 
         if readout is True and read_async is True:
             # We use a _send_command because readout cannot await on itself.
-            self.__readout_task = asyncio.create_task(
-                self._send_command(
-                    command,
-                    "boss",
-                    "exposure readout",
-                    time_limit=25.0 + config["timeouts"]["boss_icc_readout"],
-                )
-            )
+            self.__readout_task = asyncio.create_task(self._send_readout(command))
             self.__readout_task.add_done_callback(self._report_readout_failure)
             return
 
@@ -219,18 +226,30 @@ class BOSSHelper(SpectrographHelper):
 
         if readout is True and read_async is True:
             # We use a _send_command because readout cannot await on itself.
-            self.__readout_task = asyncio.create_task(
-                self._send_command(
-                    command,
-                    "yao",
-                    "read",
-                    time_limit=25.0 + config["timeouts"]["boss_yao_readout"],
-                )
-            )
+            self.__readout_task = asyncio.create_task(self._send_readout(command))
             self.__readout_task.add_done_callback(self._report_readout_failure)
             return
 
         self.__readout_pending = not readout
+
+    async def _send_readout(self, command: HALCommandType):
+        """Commands the spectrograph to read the current exposure."""
+
+        if self.actor.observatory == "APO":
+            target, command_string, timeout = (
+                "boss",
+                "exposure readout",
+                "boss_icc_readout",
+            )
+        else:
+            target, command_string, timeout = "yao", "read", "boss_yao_readout"
+
+        return await self._send_command(
+            command,
+            target,
+            command_string,
+            time_limit=25.0 + config["timeouts"][timeout],
+        )
 
     def _report_readout_failure(self, task: asyncio.Task):
         """Reports if an asynchronous readout has failed.
@@ -246,21 +265,15 @@ class BOSSHelper(SpectrographHelper):
     async def readout(self, command: HALCommandType):
         """Reads a pending readout."""
 
-        if self.readout_pending is False:
+        if not self.readout_pending:
             raise HALError("No pending readout.")
 
         command.debug("Reading pending BOSS exposure.")
 
-        if self.readout_pending and self.__readout_task:
+        if self.__readout_task:
             await self.__readout_task
-
         else:
-            await self._send_command(
-                command,
-                "boss",
-                "exposure readout",
-                time_limit=25.0 + config["timeouts"]["boss_readout"],
-            )
+            await self._send_readout(command)
 
         self.clear_readout()
 

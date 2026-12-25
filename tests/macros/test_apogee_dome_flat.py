@@ -77,6 +77,31 @@ async def test_apogee_dome_flat_ffs_open(apo, macro):
     ]
 
 
+@pytest.mark.parametrize("is_open", [True, False])
+async def test_apogee_dome_flat_shutter_in_position(apo, macro, is_open):
+    """The shutter is not opened if already open, but is always closed."""
+
+    apo.set("apogee", "shutterLimitSwitch", is_open, not is_open)
+
+    assert await macro.run() is True
+
+    commands = [cmd for cmd in apo.sent.to("apogee") if "shutter" in cmd]
+    assert commands == (
+        ["shutter close"] if is_open else ["shutter open", "shutter close"]
+    )
+    assert apo.messages("error") == []
+
+
+@pytest.mark.parametrize("command", ["open", "close"])
+async def test_apogee_dome_flat_shutter_fails(apo, macro, command):
+    apo.sent.fail(f"apogee shutter {command}")
+
+    assert await macro.run() is False
+
+    exposed = any("expose" in cmd for cmd in apo.sent.to("apogee"))
+    assert exposed is (command == "close")
+
+
 async def test_apogee_dome_flat_ffs_unknown(apo, macro):
     apo.set_ffs("00")
 
