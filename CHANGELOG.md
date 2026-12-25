@@ -49,6 +49,10 @@
   * If BOSS is disabled, the auto-pilot exposes APOGEE for the same time as when both instruments are enabled (about 450 seconds per dither). Previously, the exposures were twice as long.
   * The `tcc` bypass now also applies to the `lcotcc` commands at LCO.
   * Use the `slew_offsets` in the configuration file, which were ignored. The rotator offset at LCO is now zero, so the pointing does not change.
+* [#74](https://github.com/sdss/hal/pull/74):
+  * Fix the definition of `additionalProperties` in the actor schema.
+  * If `expose` is cancelled or fails while APOGEE is exposing, the APOGEE shutter is closed when the exposure finishes and not immediately.
+  * `expose --count-boss N` without `--count-apogee` takes one APOGEE dither pair for each BOSS exposure, as `--count N`. Previously, it did not take any APOGEE exposures.
 
 ### 💥 Breaking changes
 

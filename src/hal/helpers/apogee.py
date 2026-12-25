@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import enum
 
 from typing import TYPE_CHECKING
@@ -35,6 +36,9 @@ class APOGEEHelper(SpectrographHelper):
 
         self.gang_helper = APOGEEGangHelper(actor)
 
+        # Task that closes the shutter when the current exposure finishes.
+        self._close_shutter_task: asyncio.Task | None = None
+
     async def shutter(
         self,
         command: HALCommandType,
@@ -43,6 +47,9 @@ class APOGEEHelper(SpectrographHelper):
         force: bool = False,
     ):
         """Opens/closes the shutter.
+
+        Commanding the cold shutter cancels a close scheduled by
+        `.close_shutter_when_done`.
 
         Parameters
         ----------
@@ -65,6 +72,10 @@ class APOGEEHelper(SpectrographHelper):
         """
 
         position = "open" if open is True else "close"
+
+        # Do not trust the position if the scheduled task may be closing the shutter.
+        if shutter == "apogee" and self._cancel_scheduled_close():
+            force = True
 
         if force is False:
             current_position = self.get_shutter_position(shutter)
@@ -102,6 +113,64 @@ class APOGEEHelper(SpectrographHelper):
             raise ValueError(f"Invalid shutter {shutter}.")
 
         return shutter_command
+
+    async def close_shutter_when_done(self, command: HALCommandType):
+        """Closes the cold shutter, after the current exposure if there is one.
+
+        If APOGEE is exposing this method returns immediately and the shutter is closed
+        in the background when the exposure finishes.
+
+        """
+
+        if self.actor.observatory != "APO" or not self._is_exposing_or_false():
+            command.info("Closing APOGEE shutter.")
+            await self.shutter(command, open=False, shutter="apogee", force=True)
+            return
+
+        command.warning(
+            "APOGEE is still exposing. The shutter will be closed when it finishes."
+        )
+
+        self._cancel_scheduled_close()
+        self._close_shutter_task = asyncio.create_task(
+            self._close_shutter_after_exposure(command)
+        )
+
+    async def _close_shutter_after_exposure(self, command: HALCommandType):
+        """Waits until APOGEE is not exposing and closes the cold shutter."""
+
+        while self._is_exposing_or_false():
+            await asyncio.sleep(1)
+
+        # The command that scheduled this may be done, so report using the actor.
+        self.actor.write("i", text="APOGEE exposure finished. Closing shutter.")
+
+        try:
+            await self.shutter(command, open=False, shutter="apogee", force=True)
+        except Exception as err:
+            self.actor.write("e", error=f"Failed closing APOGEE shutter: {err}")
+
+    def _is_exposing_or_false(self) -> bool:
+        """Like `.is_exposing` but returns `False` if the state is unknown."""
+
+        try:
+            return self.is_exposing()
+        except ValueError:
+            return False
+
+    def _cancel_scheduled_close(self) -> bool:
+        """Cancels a scheduled shutter close. Returns `True` if there was one."""
+
+        task = self._close_shutter_task
+
+        # The task itself also calls shutter().
+        if task is None or task.done() or task is asyncio.current_task():
+            return False
+
+        task.cancel()
+        self._close_shutter_task = None
+
+        return True
 
     def get_shutter_position(self, shutter: str = "apogee") -> bool | None:
         """Returns the shutter status.

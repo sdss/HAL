@@ -190,6 +190,16 @@ async def test_reconfigure_reverse_fails(apo, apo_macro, unwind_fails):
     assert executed is not unwind_fails
 
 
+async def test_partial_goto_is_complete(observatory, macro):
+    """Only the selected stages are needed, e.g., arcs for a cloned configuration."""
+
+    configuration = observatory.actor.helpers.jaeger.configuration
+    assert not configuration.goto_complete
+
+    assert await _run(observatory, macro, ["boss_arcs"]) is True
+    assert configuration.goto_complete
+
+
 async def test_fvc_fails(observatory, macro):
     observatory.sent.fail("jaeger fvc loop")
 

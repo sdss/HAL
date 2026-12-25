@@ -416,6 +416,10 @@ class _GotoFieldBaseMacro(Macro):
         on what stages we are running, but it is always after the last stage
         before acquisition.
 
+        Only the selected stages are considered. A partial ``goto-field`` marks the
+        configuration as complete, since not all the configurations require all the
+        stages (for example, a cloned configuration may only need new arcs).
+
         """
 
         for stage in self.flat_stages:

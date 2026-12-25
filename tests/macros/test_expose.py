@@ -155,6 +155,43 @@ async def test_cleanup_messages(apo, apo_macro, state):
     is_running = "BOSS exposure is running. Not cancelling it." in replies
     assert is_running is (state == "INTEGRATING")
 
+    # The shutter is not closed until the exposure finishes.
+    await apo.clock.settle()
+    assert apo.sent == []
+
+    apo.set("apogee", "exposureState", "Done", "science", 1, "file")
+    await apo.clock.settle()
+    assert apo.sent == ["apogee shutter close"]
+
+
+async def test_cancel_while_exposing(apo, apo_macro):
+    """Cancelling does not close the shutter until the APOGEE exposure is done."""
+
+    def exposing():
+        apo.set("apogee", "exposureState", "Exposing", "science", 1, "file")
+
+    event = apo.sent.block("apogee expose time")
+
+    task = asyncio.create_task(apo_macro.run())
+    while not any(cmd.startswith("apogee expose") for cmd in apo.sent):
+        await apo.clock.settle()
+    exposing()
+
+    apo_macro.cancel()
+    await task
+    await apo.clock.settle()
+    assert apo_macro.cancelled
+    assert "apogee shutter close" not in apo.sent
+
+    # Aborting the exposure closes the shutter now, and only once.
+    apogee = apo.actor.helpers.apogee
+    await apogee.abort(apo.command)
+    apo.set("apogee", "exposureState", "Stopped", "science", 1, "file")
+    event.set()
+    await apo.clock.settle()
+    assert apo.sent.to("apogee")[-2:] == ["expose stop", "shutter close"]
+    assert apo.sent.count("apogee shutter close") == 1
+
 
 async def test_cleanup_reading_lco(lco):
     macro = lco.actor.helpers.macros["expose"]

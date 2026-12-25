@@ -104,7 +104,8 @@ def check_if_can_run_macro(command: HALCommandType):
 @click.option(
     "--count-boss",
     type=int,
-    help="How many BOSS exposures to take. Overrides --count.",
+    help="How many BOSS exposures to take. If --count-apogee is not defined, takes "
+    "one APOGEE exposure, or dither pair, for each BOSS exposure.",
 )
 @click.option(
     "--apogee/--no-apogee",
@@ -267,6 +268,9 @@ async def expose(
 
     if count:
         count_apogee = count_boss = count
+    elif count_apogee is None:
+        # With only --count-boss, APOGEE matches the BOSS exposures, as with --count.
+        count_apogee = count_boss
 
     selected_stages = cast(list[StageType], stages or flatten(macro.__STAGES__.copy()))
 
