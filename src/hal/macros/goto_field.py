@@ -143,6 +143,12 @@ class _GotoFieldBaseMacro(Macro):
     async def reconfigure(self):
         """Reconfigures the FPS."""
 
+        # If jaeger is bypassed we do not know if the robots are folded. Leave them as
+        # they are.
+        if {"jaeger", "all"} & self.helpers.bypasses:
+            self.command.warning("jaeger is bypassed. Not reconfiguring the FPS array.")
+            return
+
         self.command.info("Reconfiguring FPS array.")
 
         if not (await self.helpers.jaeger.is_folded(self.command)):

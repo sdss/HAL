@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 from sdssdb.peewee.sdss5db import targetdb
 
 from hal import config
+from hal.exceptions import HALError
 from hal.helpers import HALHelper
 
 
@@ -154,7 +155,11 @@ class JaegerHelper(HALHelper):
             raise_on_fail=True,
         )
 
-        return cmd.replies.get("folded")[0]
+        # There are no replies if jaeger is bypassed. Do not guess the state of the FPS.
+        try:
+            return cmd.replies.get("folded")[0]
+        except KeyError:
+            raise HALError("Cannot determine if the FPS is folded.")
 
     async def unwind(self, command: HALCommandType):
         """Unwinds the FPS."""
