@@ -12,6 +12,7 @@ import asyncio
 
 import pytest
 
+from hal import config
 from hal.exceptions import HALError
 
 
@@ -140,21 +141,42 @@ async def test_turn_lamp_on_delayed_status(apo, lamps):
     assert apo.clock.now - on_time >= lamps.WARMUP["HgCd"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: turn_lamp() waits forever if the lamp does not turn on.",
-)
-async def test_turn_lamp_never_turns_on(apo, lamps):
-    apo.sent.on("mcp ne_on", lambda: None)
+@pytest.mark.parametrize("state", [True, False])
+async def test_turn_lamp_does_not_change_state(apo, lamps, state):
+    """Fails if one of the lamps does not turn on or off."""
 
-    task = asyncio.create_task(lamps.turn_lamp(apo.command, "Ne", True))
+    state_str = "on" if state else "off"
+
+    for lamp in ["HgCd", "Ne"]:
+        apo.set_lamp(lamp, not state, elapsed=200)
+    apo.sent.on(f"mcp ne_{state_str}", lambda: None)
+
+    start = apo.clock.now
+    task = asyncio.create_task(lamps.turn_lamp(apo.command, ["HgCd", "Ne"], state))
     for _ in range(100):
         await apo.clock.settle()
 
     done = task.done()
-    task.cancel()
+    if not done:
+        task.cancel()
     assert done
+
+    with pytest.raises(HALError, match=f"Lamps Ne did not turn {state_str}"):
+        await task
+    assert 60 <= apo.clock.now - start <= 65
+    assert f"Lamps Ne did not turn {state_str} after 60 seconds." in (
+        apo.actor.mock_replies
+    )
+
+
+async def test_turn_lamp_warm_up_longer_than_timeout(apo, lamps):
+    """The time limit does not include the warm-up."""
+
+    assert lamps.WARMUP["HgCd"] > config["timeouts"]["lamps_state"]
+
+    start = apo.clock.now
+    await lamps.turn_lamp(apo.command, "HgCd", True)
+    assert apo.clock.now - start >= lamps.WARMUP["HgCd"]
 
 
 @pytest.fixture

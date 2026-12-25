@@ -12,6 +12,17 @@ import asyncio
 
 import pytest
 
+from clu import Command, CommandStatus
+
+
+def _done(status: CommandStatus = CommandStatus.DONE):
+    """Returns a command that has finished."""
+
+    command = Command()
+    command.set_status(status)
+
+    return command
+
 
 @pytest.fixture
 def scripts(apo, tmp_path):
@@ -20,14 +31,14 @@ def scripts(apo, tmp_path):
 
     (tmp_path / "good.inp").write_text("# Comment\n10.0 mcp ff.on\napogee status\n")
     (tmp_path / "sleep.inp").write_text("sleep 5\nmcp ff.off\n")
-    (tmp_path / "blank.inp").write_text("mcp ff.on\n\nmcp ff.off\n")
 
     yield scripts
 
 
 @pytest.fixture
 def mock_command(apo, mocker):
-    mocker.patch.object(apo.command, "send_command", new=mocker.AsyncMock())
+    send_command = mocker.AsyncMock(return_value=_done())
+    mocker.patch.object(apo.command, "send_command", new=send_command)
     yield apo.command
 
 
@@ -58,13 +69,12 @@ async def test_get_steps(scripts):
         scripts.get_steps("bad")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=IndexError,
-    reason="BUG: scripts cannot have blank lines.",
-)
 async def test_get_steps_blank_lines(scripts):
-    assert len(scripts.get_steps("blank")) == 2
+    (scripts.path / "blank.inp").write_text("\nmcp ff.on\n\n  \t\nmcp ff.off\n\n")
+    assert scripts.get_steps("blank") == [
+        ("mcp", "ff.on", None),
+        ("mcp", "ff.off", None),
+    ]
 
 
 async def test_run(scripts, apo, mock_command, mocker):
@@ -85,7 +95,7 @@ async def test_run_without_command(scripts, apo, mocker):
     send_command = mocker.patch.object(
         apo.actor,
         "send_command",
-        new=mocker.AsyncMock(),
+        new=mocker.AsyncMock(return_value=_done()),
     )
 
     assert await scripts.run("good") is True
@@ -140,14 +150,25 @@ async def test_cancel(scripts, apo, mock_command):
         await scripts.cancel("good")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: the script succeeds even if some of the steps have failed.",
-)
-async def test_run_step_fails(scripts, mock_command, mocker):
-    result = mocker.MagicMock()
-    result.status.did_fail = True
-    mock_command.send_command.return_value = result
+async def test_run_step_fails(scripts, apo, mock_command):
+    """The script continues, but it is reported as failed."""
+
+    failed = _done(CommandStatus.FAILED)
+    mock_command.send_command.side_effect = [failed, _done()]
 
     assert await scripts.run("good", mock_command) is False
+    assert mock_command.send_command.call_count == 2
+    assert scripts.running == {}
+
+    errors = apo.messages("error")
+    assert len(errors) == 2
+    assert "step 1 (mcp ff.on) failed. Continuing." in errors[0]
+    assert "1 of 2 steps failed (1)." in errors[1]
+
+
+async def test_run_step_fails_without_command(scripts, apo, mocker):
+    send_command = mocker.AsyncMock(return_value=_done(CommandStatus.FAILED))
+    mocker.patch.object(apo.actor, "send_command", new=send_command)
+
+    assert await scripts.run("good") is False
+    assert send_command.call_count == 2

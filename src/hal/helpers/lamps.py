@@ -109,7 +109,8 @@ class LampsHelperAPO(HALHelper):
         """Turns a lamp on or off.
 
         This routine always blocks until the lamps are on and warmed up. If
-        you don't want to block, call it as a task.
+        you don't want to block, call it as a task. Raises an error if the lamps
+        have not changed to the desired state after ``timeouts.lamps_state`` seconds.
 
         Parameters
         ----------
@@ -159,6 +160,9 @@ class LampsHelperAPO(HALHelper):
         done_lamps: list[bool] = [False] * len(lamps)
         warmed: list[bool] = [False] * len(lamps)
 
+        timeout = config["timeouts"]["lamps_state"]
+        start_time = time.time()
+
         n_iter = 0
         while True:
             if all(done_lamps):
@@ -198,6 +202,17 @@ class LampsHelperAPO(HALHelper):
                         command.debug(
                             f"Warming up lamp {lamp}: {remaining} s remaining."
                         )
+
+            # This does not limit the warm-up, which starts when the lamp is on.
+            if not all(done_lamps) and time.time() - start_time >= timeout:
+                failed = [lamp for lamp, done in zip(lamps, done_lamps) if not done]
+                message = (
+                    f"Lamps {','.join(failed)} did not turn {'on' if state else 'off'} "
+                    f"after {timeout:.0f} seconds."
+                )
+                # This is often run as a task that is not awaited, so also report it.
+                command.warning(message)
+                raise HALError(message)
 
             await asyncio.sleep(1)
             n_iter += 1

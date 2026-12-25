@@ -31,6 +31,11 @@
   * Stop tracking the exposure time remaining if a BOSS exposure or an APOGEE dither pair fails.
   * At LCO, BOSS reading is no longer reported as exposing, and idle or exposing is no longer reported as reading. `abort-exposures` does not abort BOSS while it is reading.
   * Do not command the APOGEE shutters if they are already in position, except when closing the cold shutter after exposing or aborting.
+* [#71](https://github.com/sdss/hal/pull/71):
+  * If a stage of a macro fails, the stages after it are reported as `cancelled` instead of `waiting`.
+  * Scripts can have blank lines.
+  * Scripts now fail if any of the steps fails. The remaining steps are still executed.
+  * At APO, fail if a lamp does not turn on or off after 60 seconds (`timeouts.lamps_state`). Previously, `hal` waited forever.
 
 ### 💥 Breaking changes
 

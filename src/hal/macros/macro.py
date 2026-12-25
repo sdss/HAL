@@ -522,6 +522,18 @@ class Macro:
                         if not task.done():
                             task.cancel()
 
+                # The following stages will not run.
+                next_stages = [
+                    stg
+                    for stg in flatten(self.stages[istage + 1 :])
+                    if stg not in self.__CLEANUP__
+                ]
+                self.set_stage_status(
+                    next_stages,
+                    StageStatus.CANCELLED,
+                    output=False,
+                )
+
                 await self.fail_macro(err, stage=stage)
                 return
 
