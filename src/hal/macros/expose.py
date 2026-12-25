@@ -608,16 +608,10 @@ class ExposeMacro(Macro):
 
         await self.expose_helper.stop()
 
-        # Close the APOGEE cold shutter.
+        # Close the APOGEE cold shutter. If the macro was cancelled or failed APOGEE may
+        # still be exposing. In that case the shutter is closed when it finishes.
         if "expose_apogee" in self.flat_stages:
-            # Always command the shutter, even if it is reported as closed.
-            self.command.info("Closing APOGEE shutter.")
-            await self.helpers.apogee.shutter(
-                self.command,
-                open=False,
-                shutter="apogee",
-                force=True,
-            )
+            await self.helpers.apogee.close_shutter_when_done(self.command)
 
             if self.helpers.apogee.is_exposing():
                 self.command.warning("APOGEE exposure is running. Not cancelling it.")

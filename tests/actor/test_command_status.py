@@ -75,14 +75,14 @@ async def test_apogee_dome_flat_lco(lco):
     assert not any("expose" in cmd for cmd in lco.sent)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: additionalProperties is defined inside properties, so the actor "
-    "accepts keywords that are not in the schema.",
-)
 def test_schema_additional_properties():
     path = pathlib.Path(hal.__file__).parent / "etc/schema.json"
     schema = json.loads(path.read_text())
 
     assert schema.get("additionalProperties") is False
+    assert "additionalProperties" not in schema["properties"]
+
+
+async def test_unknown_keyword_is_rejected(actor):
+    actor.write("i", bad_keyword=1)
+    assert "Failed validating the reply" in actor.mock_replies[-1]["error"]

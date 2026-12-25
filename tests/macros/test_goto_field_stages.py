@@ -190,6 +190,55 @@ async def test_reconfigure_reverse_fails(apo, apo_macro, unwind_fails):
     assert executed is not unwind_fails
 
 
+async def test_partial_goto_is_not_complete(observatory, macro):
+    """The telescope must have been slewed and the robots reconfigured."""
+
+    configuration = observatory.actor.helpers.jaeger.configuration
+
+    assert await _run(observatory, macro, ["boss_arcs"]) is True
+    assert not configuration.goto_complete
+
+    assert await _run(observatory, macro, ["slew"]) is True
+    assert not configuration.goto_complete
+
+    assert await _run(observatory, macro, ["reconfigure"]) is True
+    assert configuration.goto_complete
+
+
+async def test_failed_goto_completed_manually(observatory, macro):
+    """The stages completed before the failure are taken into account."""
+
+    configuration = observatory.actor.helpers.jaeger.configuration
+    stages = ["slew", "reconfigure", "fvc", "acquire", "guide"]
+
+    observatory.sent.fail("jaeger fvc loop")
+    assert await _run(observatory, macro, stages) is False
+    assert not configuration.goto_complete
+
+    assert await _run(observatory, macro, ["acquire", "guide"]) is True
+    assert configuration.goto_complete
+
+
+@pytest.mark.parametrize(
+    "attribute,value,apo_complete,lco_complete",
+    [("cloned", True, True, True), ("new_field", False, False, True)],
+)
+async def test_goto_complete_required_stages(
+    observatory, macro, attribute, value, apo_complete, lco_complete
+):
+    """Only the stages that the design needs are required."""
+
+    configuration = observatory.actor.helpers.jaeger.configuration
+    setattr(configuration, attribute, value)
+
+    # Repeated fields are not slewed at LCO.
+    stages = ["acquire"] if attribute == "cloned" else ["reconfigure"]
+    assert await _run(observatory, macro, stages) is True
+
+    is_apo = observatory.actor.observatory == "APO"
+    assert configuration.goto_complete is (apo_complete if is_apo else lco_complete)
+
+
 async def test_fvc_fails(observatory, macro):
     observatory.sent.fail("jaeger fvc loop")
 

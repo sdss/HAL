@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from typing import TYPE_CHECKING
 
@@ -44,6 +44,7 @@ class Configuration:
     observed: bool = False
     readout_failed: bool = False
     goto_complete: bool = False
+    goto_stages: set[str] = field(default_factory=set)
     design_mode: str | None = None
 
     def __post_init__(self):

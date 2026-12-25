@@ -73,6 +73,72 @@ async def test_shutter_already_in_position(apo, apogee, is_open):
     assert apo.sent == (commands if is_open else commands[::-1])
 
 
+def _set_exposing(apo, exposing: bool):
+    state = "Exposing" if exposing else "Done"
+    apo.set("apogee", "exposureState", state, "science", 1, "file")
+
+
+@pytest.mark.parametrize("known", [True, False])
+async def test_close_shutter_when_done_not_exposing(apo, apogee, known):
+    """The shutter is closed now, also if the exposure state is unknown."""
+
+    apo.set("apogee", "shutterLimitSwitch", False, True)
+    if not known:
+        apo.set("apogee", "exposureState", None, None, None, None)
+
+    await apogee.close_shutter_when_done(apo.command)
+    assert apo.sent == ["apogee shutter close"]
+    assert apogee._close_shutter_task is None
+
+
+async def test_close_shutter_when_done_lco(lco):
+    """The cold shutter is not commanded at LCO."""
+
+    apogee = lco.actor.helpers.apogee
+    _set_exposing(lco, True)
+
+    await apogee.close_shutter_when_done(lco.command)
+    assert lco.sent == []
+    assert apogee._close_shutter_task is None
+
+
+async def test_close_shutter_when_done_fails(apo, apogee):
+    _set_exposing(apo, True)
+    apo.sent.fail("apogee shutter close")
+
+    await apogee.close_shutter_when_done(apo.command)
+    _set_exposing(apo, False)
+    await apo.clock.settle()
+
+    assert "Failed closing APOGEE shutter" in apo.messages("error")[-1]
+
+
+@pytest.mark.parametrize("closing", [True, False])
+async def test_open_shutter_cancels_scheduled_close(apo, apogee, closing):
+    """A new exposure cannot be spoiled by a close scheduled before."""
+
+    apo.set("apogee", "shutterLimitSwitch", True, False)
+    _set_exposing(apo, True)
+    apo.sent.block("apogee shutter close")
+
+    # Scheduling it twice replaces the first one.
+    await apogee.close_shutter_when_done(apo.command)
+    await apogee.close_shutter_when_done(apo.command)
+
+    if closing:
+        _set_exposing(apo, False)
+        await apo.clock.settle()
+        assert apo.sent == ["apogee shutter close"]
+
+    # The shutter is still reported as open, but the command is sent anyway.
+    apo.sent.clear()
+    await apogee.shutter(apo.command, open=True)
+
+    _set_exposing(apo, False)
+    await apo.clock.settle()
+    assert apo.sent == ["apogee shutter open"]
+
+
 @pytest.mark.parametrize(
     "shutter,model,key,value,expected",
     [
