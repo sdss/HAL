@@ -69,6 +69,18 @@ class HALHelper:
         return cast(Command, cmd)
 
 
+def get_helper_names(helper_class: type[HALHelper] = HALHelper) -> list[str]:
+    """Returns the unique names of all the helpers, including indirect subclasses."""
+
+    names: list[str] = []
+    for subclass in helper_class.__subclasses__():
+        if subclass.name is not None:
+            names.append(subclass.name)
+        names += get_helper_names(subclass)
+
+    return list(dict.fromkeys(names))
+
+
 class SpectrographHelper(HALHelper):
     """A helper class to control a spectrograph."""
 

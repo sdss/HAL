@@ -48,7 +48,9 @@ def check_if_can_run_macro(command: HALCommandType):
         goto_field = macros["goto_field"]
         goto_stage_status = goto_field.stage_status
         for stage in ["acquire", "guide"]:
-            if goto_stage_status[stage] in [StageStatus.ACTIVE, StageStatus.FINISHED]:
+            # The macro may be running without these stages.
+            stage_status = goto_stage_status.get(stage)
+            if stage_status in [StageStatus.ACTIVE, StageStatus.FINISHED]:
                 command.warning(
                     "The goto-field macro is running but has "
                     "reached the acquire or guide stage."
@@ -99,7 +101,8 @@ def check_if_can_run_macro(command: HALCommandType):
 @click.option(
     "--count-apogee",
     type=int,
-    help="How many APOGEE exposures to take. Overrides --count.",
+    help="How many APOGEE exposures, or dither pairs, to take. If --count-boss is not "
+    "defined, takes the same number of BOSS exposures.",
 )
 @click.option(
     "--count-boss",
@@ -269,8 +272,11 @@ async def expose(
     if count:
         count_apogee = count_boss = count
     elif count_apogee is None:
-        # With only --count-boss, APOGEE matches the BOSS exposures, as with --count.
+        # If only one of the counts is defined it applies to both instruments, as with
+        # --count. Use --no-apogee or --no-boss to expose only one of them.
         count_apogee = count_boss
+    elif count_boss is None:
+        count_boss = count_apogee
 
     selected_stages = cast(list[StageType], stages or flatten(macro.__STAGES__.copy()))
 
