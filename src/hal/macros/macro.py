@@ -357,6 +357,11 @@ class Macro:
 
         for ss in stage:
             if ss in self.__CLEANUP__:
+                # Do not modify cleanup stages that have not run yet.
+                if self.stage_status[ss] == StageStatus.ACTIVE:
+                    self.stage_status[ss] = (
+                        StageStatus.CANCELLED if self.cancelled else StageStatus.FAILED
+                    )
                 continue
             if self.stage_status[ss] == StageStatus.ACTIVE:
                 self.stage_status[ss] = StageStatus.FAILED
@@ -389,7 +394,12 @@ class Macro:
         self.running = False
 
     async def run(self) -> bool:
-        """Executes the macro allowing for cancellation."""
+        """Executes the macro allowing for cancellation.
+
+        Returns `False` if the macro or its cleanup failed. A cancelled macro is not
+        considered failed.
+
+        """
 
         if self.running:
             raise MacroError("This macro is already running.")
@@ -414,6 +424,10 @@ class Macro:
             await self.fail_macro(err)
 
         self.running = False
+
+        # When a macro is cancelled self.failed is also set.
+        if self.failed and not self.cancelled:
+            return False
 
         return StageStatus.FAILED not in self.stage_status.values()
 

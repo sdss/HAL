@@ -130,3 +130,19 @@ async def test_overhead_helper_macro_cancelled(overhead_helper: OverheadHelper):
         await asyncio.sleep(0.1)
 
     assert overhead_helper.success is False
+
+
+async def test_overhead_database_connection_lost(macro: Macro, mocker: MockerFixture):
+    """The macro does not fail if the overheads cannot be recorded."""
+
+    mocker.patch.object(
+        overhead.database,
+        "atomic",
+        side_effect=RuntimeError("connection lost"),
+    )
+
+    assert await macro.run() is True
+    assert not macro.failed
+    assert (
+        "Failed creating overhead record: connection lost" in macro.actor.mock_replies
+    )

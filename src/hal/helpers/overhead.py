@@ -143,8 +143,8 @@ class OverheadHelper:
             command.warning("Failed connecting to DB. Overhead cannot be recorded.")
             return
 
-        with database.atomic():
-            try:
+        try:
+            with database.atomic():
                 actor = self.macro.actor
                 configuration = actor.helpers.jaeger.configuration
                 cid = configuration.configuration_id if configuration else None
@@ -163,5 +163,5 @@ class OverheadHelper:
                     success=self.success,
                 ).execute()
 
-            except Exception as err:
-                command.warning(f"Failed creating overhead record: {err}")
+        except Exception as err:
+            command.warning(f"Failed creating overhead record: {err}")

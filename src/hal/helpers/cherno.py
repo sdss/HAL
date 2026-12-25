@@ -51,6 +51,9 @@ class ChernoHelper(HALHelper):
 
         self.status = GuiderStatus.UNKNOWN
 
+        # Keep a reference to the tasks so that they are not garbage collected.
+        self._background_tasks: set[asyncio.Task] = set()
+
         self.model = actor.models["cherno"]
         self.model["guider_status"].register_callback(self._guider_status)
 
@@ -160,7 +163,7 @@ class ChernoHelper(HALHelper):
         if block:
             await self._send_command(command, "cherno", command_str)
         else:
-            asyncio.create_task(self._send_command(command, "cherno", command_str))
+            self._send_in_background(command, command_str)
 
     async def guide(
         self,
@@ -204,12 +207,27 @@ class ChernoHelper(HALHelper):
         if dynamic_exposure_time:
             command_str += " --dynamic-exposure-time"
 
-        coro = self._send_command(command, "cherno", command_str)
-
         if wait:
-            await coro
+            await self._send_command(command, "cherno", command_str)
         else:
-            asyncio.shield(asyncio.create_task(coro))
+            self._send_in_background(command, command_str)
+
+    def _send_in_background(self, command: HALCommandType, command_str: str):
+        """Sends a command without waiting for it, and reports if it fails.
+
+        The command that started it can be done by the time it fails, so the warning
+        is output by the actor.
+
+        """
+
+        def done(task: asyncio.Task):
+            self._background_tasks.discard(task)
+            if not task.cancelled() and (error := task.exception()):
+                self.actor.write("w", error=f"Guider stopped unexpectedly: {error}")
+
+        task = asyncio.create_task(self._send_command(command, "cherno", command_str))
+        self._background_tasks.add(task)
+        task.add_done_callback(done)
 
     async def stop_guiding(self, command: HALCommandType):
         """Stops the guide loop."""

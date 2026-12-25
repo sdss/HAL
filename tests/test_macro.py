@@ -169,11 +169,6 @@ async def test_run_all_stages(concurrent_macro):
     assert Macro.__RUNNING__ == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: run() returns True if the macro fails without an active stage.",
-)
 async def test_run_stage_is_not_coroutine(command):
     macro = _macro_class(stage3=lambda self: None)()
     macro.reset(command)
@@ -240,12 +235,6 @@ async def test_cleanup_fails_after_error(command):
     assert not macro.running
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: the macro succeeds if the cleanup fails, and the cleanup stage is "
-    "reported as active.",
-)
 async def test_cleanup_fails(command):
     async def fail(self):
         raise MacroError("it failed")
@@ -257,6 +246,27 @@ async def test_cleanup_fails(command):
 
     assert macro.stage_status["cleanup"] == StageStatus.FAILED
     assert result is False
+
+
+async def test_cancel_during_cleanup(command):
+    """Cancelling is not a failure, but the cleanup is not reported as finished."""
+
+    started = asyncio.Event()
+
+    async def wait(self):
+        started.set()
+        await asyncio.Event().wait()
+
+    macro = _macro_class(cleanup=wait)()
+    macro.reset(command)
+
+    task = asyncio.create_task(macro.run())
+    await started.wait()
+    macro.cancel()
+
+    assert await task is True
+    assert macro.cancelled
+    assert macro.stage_status["cleanup"] == StageStatus.CANCELLED
 
 
 @pytest.fixture
