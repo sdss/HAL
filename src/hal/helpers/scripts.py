@@ -53,7 +53,7 @@ class Scripts:
 
         steps = []
         for line in lines:
-            if line.strip().startswith("#"):
+            if line.strip() == "" or line.strip().startswith("#"):
                 continue
             parts = line.strip().split()
             try:
@@ -77,9 +77,17 @@ class Scripts:
         at which point the task will be cancelled and `.run` will handle the
         cancellation.
 
+        If a step fails the script continues, since the last steps usually leave the
+        instruments in a safe state (e.g., close shutters and turn off lamps), but
+        `.run` returns `False`. If a step times out the script stops.
+
         """
 
-        async def run_steps(steps):
+        async def run_steps(steps) -> bool:
+            """Runs the steps. Returns `False` if any of them failed."""
+
+            failed: list[int] = []
+
             for n, step in enumerate(steps):
                 actor, command_string, timeout = step
 
@@ -104,10 +112,27 @@ class Scripts:
                 if actor == "sleep":
                     await asyncio.sleep(float(command_string))
                 else:
-                    await asyncio.wait_for(
+                    step_command = await asyncio.wait_for(
                         runner.send_command(actor, command_string),
                         timeout,
                     )
+
+                    if step_command.status.did_fail:
+                        failed.append(n + 1)
+                        if command:
+                            command.error(
+                                error=f"Script {name}: step {n + 1} "
+                                f"({actor} {command_string}) failed. Continuing."
+                            )
+
+            if len(failed) > 0 and command:
+                failed_str = ", ".join(map(str, failed))
+                command.error(
+                    error=f"Script {name}: {len(failed)} of {len(steps)} steps "
+                    f"failed ({failed_str})."
+                )
+
+            return len(failed) == 0
 
         if name in self.running:
             raise RuntimeError(f"Script {name} is already running.")
@@ -121,7 +146,7 @@ class Scripts:
         # Now actually await the task, but be sure to handle cancellation.
         # If there is another kind of error (e.g. a timeout), raise it.
         try:
-            await task
+            return await task
         except asyncio.CancelledError:
             return False
         except TimeoutError:
@@ -133,8 +158,6 @@ class Scripts:
         finally:
             self.running.pop(name)
             self._emit_running()
-
-        return True
 
     async def cancel(self, name: str):
         """Cancels a running script."""

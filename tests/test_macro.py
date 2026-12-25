@@ -207,20 +207,36 @@ async def test_concurrent_stage_fails(command):
     assert not macro.is_stage_done("stage3")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: if a stage fails the following ones are reported as waiting.",
-)
 async def test_stage_fails_cancels_next_stages(command):
     async def fail(self):
         raise MacroError("stage failed")
 
     macro = _macro_class(stage1=fail)()
     macro.reset(command)
-    await macro.run()
+    assert await macro.run() is False
 
-    assert macro.stage_status["stage3"] == StageStatus.CANCELLED
+    assert macro.stage_status == {
+        "prepare": StageStatus.FINISHED,
+        "stage1": StageStatus.FAILED,
+        "stage2": StageStatus.FAILED,
+        "stage3": StageStatus.CANCELLED,
+        "cleanup": StageStatus.FINISHED,
+    }
+    assert not macro.cancelled
+
+
+async def test_precondition_fails_cancels_all_stages(command):
+    async def fail(self):
+        raise MacroError("prepare failed")
+
+    macro = _macro_class(prepare=fail)()
+    macro.reset(command)
+    assert await macro.run() is False
+
+    assert macro.stage_status["prepare"] == StageStatus.FAILED
+    for stage in ["stage1", "stage2", "stage3"]:
+        assert macro.stage_status[stage] == StageStatus.CANCELLED
+    assert macro.stage_status["cleanup"] == StageStatus.FINISHED
 
 
 async def test_cleanup_fails_after_error(command):
