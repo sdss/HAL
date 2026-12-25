@@ -150,6 +150,8 @@ class AutoPilotMacro(Macro):
     async def load(self):
         """Loads a new design."""
 
+        self._check_readout()
+
         configuration = self.helpers.jaeger.configuration
 
         if self.helpers.jaeger.preloaded:
@@ -191,6 +193,8 @@ class AutoPilotMacro(Macro):
 
     async def goto_field(self):
         """Runs the go-to field procedure."""
+
+        self._check_readout()
 
         goto_macro = self.helpers.macros["goto_field"]
         if goto_macro.running:
@@ -240,6 +244,7 @@ class AutoPilotMacro(Macro):
         # Wait until previous exposures are done and read.
         self._auto_pilot_message("Waiting for previous exposures to finish")
         await self.system_state.wait_integration_done(wait_readout_done=True)
+        self._check_readout()
 
         # Make sure guiding is good enough to start exposing.
         if not self.helpers.cherno.is_guiding():
@@ -308,6 +313,12 @@ class AutoPilotMacro(Macro):
 
         if self.cancelled or self.failed:
             await self._cancel_preload_task()
+
+    def _check_readout(self):
+        """Fails if a BOSS readout has failed since the auto-pilot started."""
+
+        if error := self.helpers.boss.readout_error:
+            raise MacroError(f"BOSS readout failed. Stopping auto-pilot: {error}")
 
     def _auto_pilot_message(self, message: str, level: str = "i"):
         """Emits a message using the ``auto_pilot_message`` keyword."""

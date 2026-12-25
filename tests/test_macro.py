@@ -418,6 +418,14 @@ async def test_send_command_bypassed(concurrent_macro, command, mocker, bypass: 
         "Bypassing command 'jaeger configuration execute'" in command.actor.mock_replies
     )
 
+    # The tcc bypass is the only one with a different name.
+    await _send_command(concurrent_macro, "lcotcc", "target")
+    assert send_command.call_count == (0 if bypass == "all" else 1)
+    command.actor.helpers.bypasses.add("tcc")
+    send_command.reset_mock()
+    await _send_command(concurrent_macro, "lcotcc", "target")
+    send_command.assert_not_called()
+
     # Other actors are only bypassed with "all".
     await _send_command(concurrent_macro, "cherno", "offset")
     assert send_command.call_count == (0 if bypass == "all" else 1)

@@ -36,6 +36,12 @@
   * Scripts can have blank lines.
   * Scripts now fail if any of the steps fails. The remaining steps are still executed.
   * At APO, fail if a lamp does not turn on or off after 60 seconds (`timeouts.lamps_state`). Previously, `hal` waited forever.
+* [#73](https://github.com/sdss/hal/pull/73):
+  * At APO, `goto-field` fails if the arc lamps do not turn on, instead of taking the arc or Hartmann without them.
+  * The `lamps` bypass now also skips waiting for the lamps to turn on.
+  * The auto-pilot stops if a BOSS readout fails.
+  * The `tcc` bypass now also applies to the `lcotcc` commands at LCO.
+  * Use the `slew_offsets` in the configuration file, which were ignored. The rotator offset at LCO is now zero, so the pointing does not change.
 
 ### 💥 Breaking changes
 

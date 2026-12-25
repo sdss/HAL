@@ -64,7 +64,7 @@ macros:
       LCO: 100
     slew_offsets:
       LCO:
-        rot: 0.056
+        rot: 0.0
     acquisition:
       APO:
         exposure_time: 5

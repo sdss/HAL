@@ -58,7 +58,9 @@ class Clock:
         self.sleeps.append(delay)
         self.now += delay
 
-        await self._sleep(0)
+        # During a long sleep the background tasks have time to send their commands.
+        for _ in range(10 if delay >= 5 else 1):
+            await self._sleep(0)
 
     async def settle(self):
         """Lets the background tasks advance without changing the time."""

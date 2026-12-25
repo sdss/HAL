@@ -157,6 +157,10 @@ class LampsHelperAPO(HALHelper):
 
         await asyncio.gather(*tasks)
 
+        # The lamps have not been commanded so they will not change state.
+        if self.bypassed:
+            return
+
         done_lamps: list[bool] = [False] * len(lamps)
         warmed: list[bool] = [False] * len(lamps)
 
@@ -216,6 +220,27 @@ class LampsHelperAPO(HALHelper):
 
             await asyncio.sleep(1)
             n_iter += 1
+
+    async def wait_until_on(self, lamps: list[str], timeout: float):
+        """Waits until the lamps are on, but not necessarily warmed up.
+
+        Raises an error if any of them is not on after ``timeout`` seconds.
+
+        """
+
+        start_time = time.time()
+
+        while True:
+            status = self.list_status()
+            lamps_off = [lamp for lamp in lamps if not status[lamp][1]]
+
+            if len(lamps_off) == 0:
+                return
+
+            if time.time() - start_time >= timeout:
+                raise HALError(f"Lamps {','.join(lamps_off)} did not turn on.")
+
+            await asyncio.sleep(1)
 
 
 class LampsHelperLCO(HALHelper):

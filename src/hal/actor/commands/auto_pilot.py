@@ -159,6 +159,9 @@ async def auto_pilot(
     else:
         macro.hartmann = False
 
+    # Ignore readouts that failed before the auto-pilot started.
+    command.actor.helpers.boss.readout_error = None
+
     result: bool = True
     while True:
         # Reset the macro (stages and such) but keep the current config.

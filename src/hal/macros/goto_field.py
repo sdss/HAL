@@ -391,15 +391,12 @@ class _GotoFieldBaseMacro(Macro):
         if any([ra is None, dec is None, pa is None]):
             raise MacroError("Unknown RA/Dec/PA coordinates for field.")
 
-        ra_off = self.config[f"slew_offsets.{self.observatory}.ra"]
-        dec_off = self.config[f"slew_offsets.{self.observatory}.dec"]
-        rot_off = self.config[f"slew_offsets.{self.observatory}.rot"]
+        # Offsets in degrees. Not all the observatories or axes may be defined.
+        slew_offsets = (self.config["slew_offsets"] or {}).get(self.observatory) or {}
 
-        if ra_off is not None:
-            ra += ra_off / numpy.cos(numpy.radians(dec))
-
-        dec += dec_off or 0.0
-        pa += rot_off or 0.0
+        ra += (slew_offsets.get("ra") or 0.0) / numpy.cos(numpy.radians(dec))
+        dec += slew_offsets.get("dec") or 0.0
+        pa += slew_offsets.get("rot") or 0.0
 
         return ra, dec, pa
 
@@ -609,14 +606,46 @@ class GotoFieldAPOMacro(_GotoFieldBaseMacro):
                     wait = max(wait, wait_lamp)
 
             if wait > 0:
-                # TODO: maybe here we should confirm that the lamps are turning on.
-                # We don't want to await the tasks though, because in some cases we
-                # are waiting less time than the full warm up time.
+                # We don't want to await the tasks, because in some cases we are
+                # waiting less time than the full warm up time.
                 self.command.info(f"Waiting {wait} seconds for the lamps to warm-up.")
                 await asyncio.sleep(wait)
 
+            await self._check_arc_lamps(mode, waited=wait)
+
         # Ensure FFS have fully closed.
         await close_ffs
+
+    async def _check_arc_lamps(self, mode: str, waited: float):
+        """Checks that the arc lamps are on. Fails if they do not turn on.
+
+        ``waited`` is the time already spent waiting for the lamps to warm up.
+
+        """
+
+        assert isinstance(self.helpers.lamps, LampsHelperAPO)
+
+        if self.helpers.lamps.bypassed:
+            return
+
+        status = self.helpers.lamps.list_status()
+        lamps_off = [lamp for lamp in ["HgCd", "Ne"] if not status[lamp][1]]
+        if len(lamps_off) == 0:
+            return
+
+        self.command.warning(f"Lamps {','.join(lamps_off)} are not on yet.")
+
+        timeout = max(config["timeouts"]["lamps_state"] - waited, 0)
+        await self.helpers.lamps.wait_until_on(lamps_off, timeout)
+
+        # The lamps have just turned on. For hartmanns 10 seconds are enough.
+        if mode == "hartmann":
+            warmup = 10
+        else:
+            warmup = max(LampsHelperAPO.WARMUP[lamp] for lamp in lamps_off)
+
+        self.command.info(f"Waiting {warmup} seconds for the lamps to warm-up.")
+        await asyncio.sleep(warmup)
 
     async def _close_ffs(self, wait: bool = True):
         """Closes the FFS."""

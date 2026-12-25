@@ -276,6 +276,28 @@ async def test_wait_integration_reads_pending(observatory, macro):
     assert not boss.readout_pending
 
 
+@pytest.mark.parametrize("stage", ["load", "goto_field", "expose"])
+async def test_readout_failed(observatory, macro, stage):
+    """The auto-pilot stops if the last readout failed, even after new exposures."""
+
+    boss = observatory.actor.helpers.boss
+    is_apo = observatory.actor.observatory == "APO"
+    readout = "boss exposure readout" if is_apo else "yao read"
+
+    observatory.sent.fail(readout)
+    await boss.expose(observatory.command, 1, read_async=True)
+    for _ in range(20):
+        await observatory.clock.settle()
+    assert not boss.readout_pending
+
+    await boss.expose(observatory.command, 1)
+    observatory.sent.clear()
+
+    with pytest.raises(MacroError, match="BOSS readout failed. Stopping auto-pilot"):
+        await getattr(macro, stage)()
+    assert observatory.sent == []
+
+
 async def test_load_unobserved(observatory, macro):
     await macro.load()
 

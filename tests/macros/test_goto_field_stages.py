@@ -14,8 +14,11 @@ import pytest
 
 from hal.exceptions import HALError, MacroError
 from hal.macros.goto_field import _GotoFieldBaseMacro
-from hal.macros.macro import StageStatus
+from hal.macros.macro import Macro, StageStatus
 
+
+# The method is mocked in all the tests. This is the original one.
+SEND_COMMAND = Macro.send_command
 
 SLEW = "tcc track 10.0, 60.0 icrs /rottype=object/rotang=5"
 KEEP = "/keep=(arc,gcorr,calib,bore)"
@@ -259,23 +262,41 @@ async def test_unknown_coordinates(observatory, macro):
         macro._get_pointing()
 
 
-async def test_get_pointing_offsets(apo, apo_macro):
-    apo_macro.config["slew_offsets.APO.ra"] = 1.0
-    apo_macro.config["slew_offsets.APO.dec"] = 2.0
-    apo_macro.config["slew_offsets.APO.rot"] = 3.0
-
-    assert apo_macro._get_pointing() == pytest.approx((12, 62, 8))
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: the slew offsets in the configuration file are ignored. The macro "
-    "configuration is a normal dictionary and does not accept keys with dots.",
+@pytest.mark.parametrize(
+    "offsets,expected",
+    [
+        ({"ra": 1.0, "dec": 2.0, "rot": 3.0}, (12, 62, 8)),
+        ({"rot": 0.056}, (10, 60, 5.056)),
+        (None, (10, 60, 5)),
+    ],
 )
-async def test_slew_offsets_are_applied(lco, lco_macro):
-    assert lco.actor.config["macros"]["goto_field"]["slew_offsets"]["LCO"]["rot"]
-    assert lco_macro._get_pointing() == pytest.approx((10, 60, 5.056))
+async def test_slew_offsets_are_applied(observatory, macro, offsets, expected):
+    macro.config["slew_offsets"] = {observatory.actor.observatory: offsets}
+    assert macro._get_pointing() == pytest.approx(expected)
+
+
+async def test_default_slew_offsets(observatory, macro):
+    """By default no offsets are applied."""
+
+    assert macro._get_pointing() == (10, 60, 5)
+
+    macro.config["slew_offsets"] = None
+    assert macro._get_pointing() == (10, 60, 5)
+
+
+async def test_slew_lco_bypassed(lco, lco_macro, mocker):
+    """The tcc bypass applies to lcotcc."""
+
+    # Use the original method, which handles the bypasses.
+    lco.actor.helpers.bypasses.add("tcc")
+    send_command = SEND_COMMAND.__get__(lco_macro)
+    mocker.patch.object(lco_macro, "send_command", new=send_command)
+
+    await lco_macro._slew_telescope()
+
+    command = "lcotcc target 10.0, 60.0 /posAngle=5.000"
+    assert f"Bypassing command '{command}'" in lco.actor.mock_replies
+    assert lco.sent == []
 
 
 @pytest.mark.parametrize("ready", [True, False])
@@ -374,11 +395,68 @@ async def test_hartmann_residuals(observatory, macro):
 async def test_arc_lamps_not_on_yet(apo, apo_macro):
     """Waits the full warm-up time if a lamp is commanded on but is not on yet."""
 
+    warmup = apo.actor.helpers.lamps.WARMUP["HgCd"]
+
     apo.set_lamp("Ne", True, elapsed=1000)
     apo.set_lamp("HgCd", True, on=False, elapsed=1000)
 
-    await apo_macro._ensure_lamps("arcs")
-    assert max(apo.clock.sleeps) == apo.actor.helpers.lamps.WARMUP["HgCd"]
+    task = asyncio.create_task(apo_macro._ensure_lamps("arcs"))
+    while warmup not in apo.clock.sleeps:
+        await asyncio.sleep(0)
+    apo.set_lamp("HgCd", True)
+
+    await task
+    assert max(apo.clock.sleeps) == warmup
+
+
+@pytest.mark.parametrize("stage", ["boss_arcs", "boss_hartmann"])
+@pytest.mark.parametrize("lamp", ["HgCd", "Ne"])
+async def test_arc_lamp_does_not_turn_on(apo, apo_macro, stage, lamp):
+    """Fails without taking the arc, and turns off the lamps."""
+
+    apo.sent.on(
+        f"mcp {lamp.lower()}_on",
+        lambda: apo.set_lamp(lamp, True, on=False),
+    )
+
+    assert await _run(apo, apo_macro, [stage, "guide"]) is False
+
+    assert any(f"Lamps {lamp} did not turn on" in e for e in apo.messages("error"))
+    assert apo.sent.to("boss") == []
+    assert apo.sent.to("hartmann") == []
+    assert "cherno guide" not in " ".join(apo.sent)
+    assert not any(st[0] for st in apo.actor.helpers.lamps.list_status().values())
+
+
+@pytest.mark.parametrize("mode,warmup", [("arcs", 20), ("hartmann", 10)])
+async def test_arc_lamp_turns_on_late(apo, apo_macro, mode, warmup):
+    """Waits for the warm-up after the lamp has turned on."""
+
+    apo.set_lamp("HgCd", True, elapsed=1000)
+    apo.sent.on("mcp ne_on", lambda: apo.set_lamp("Ne", True, on=False))
+
+    task = asyncio.create_task(apo_macro._ensure_lamps(mode))
+    while "Lamps Ne are not on yet." not in apo.actor.mock_replies:
+        await asyncio.sleep(0)
+    assert not task.done()
+
+    apo.set_lamp("Ne", True)
+    on_time = apo.clock.now
+
+    await task
+    assert apo.clock.now - on_time >= warmup
+
+
+@pytest.mark.parametrize("mode", ["flat", "arcs"])
+async def test_lamps_bypassed(apo, apo_macro, mode):
+    """The lamps are not checked if they are bypassed."""
+
+    apo.actor.helpers.bypasses.add("lamps")
+    for lamp in ["ff", "ne", "hgcd"]:
+        apo.sent.on(f"mcp {lamp}_on", lambda: None)
+
+    await asyncio.wait_for(apo_macro._ensure_lamps(mode), 5)
+    assert not any(st[1] for st in apo.actor.helpers.lamps.list_status().values())
 
 
 async def test_lamps_stage_without_calibrations(apo, apo_macro):

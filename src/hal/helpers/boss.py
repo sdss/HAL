@@ -36,6 +36,10 @@ class BOSSHelper(SpectrographHelper):
     def __init__(self, actor: HALActor):
         super().__init__(actor)
 
+        #: Error of the last asynchronous readout that failed. It is not cleared by new
+        #: exposures or readouts.
+        self.readout_error: str | None = None
+
     @property
     def readout_pending(self) -> bool:
         """True if an exposure readout is pending."""
@@ -260,6 +264,7 @@ class BOSSHelper(SpectrographHelper):
         """
 
         if not task.cancelled() and (error := task.exception()):
+            self.readout_error = str(error)
             self.actor.write("e", error=f"BOSS readout failed: {error}")
 
     async def readout(self, command: HALCommandType):
