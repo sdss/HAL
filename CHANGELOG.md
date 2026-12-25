@@ -2,6 +2,12 @@
 
 ## Next release
 
+### 🔧 Fixed
+
+* [#64](https://github.com/sdss/hal/pull/64):
+  * Fix `goto-field` failing without `--auto` or `--stages`. It now runs all the stages.
+  * Prevent `expose` from running after failing because `goto-field` has not reached the `acquire` or `guide` stage.
+
 ### 💥 Breaking changes
 
 * Require Python 3.12 or newer.
