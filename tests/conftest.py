@@ -21,6 +21,7 @@ import hal
 from hal.actor import HALActor
 from hal.helpers import HALHelper, overhead
 from hal.macros import Macro
+from hal.macros.macro import StageType
 
 
 config_path = os.path.join(os.path.dirname(hal.__file__), "etc/hal.yml")
@@ -65,8 +66,8 @@ def macro(actor: HALActor, command: Command[HALActor]):
     class MacroTest(Macro):
         name = "macro_test"
 
-        __STAGES__: ClassVar[list[str]] = ["stage1", "stage2"]
-        __CLEANUP__: ClassVar[list[str]] = ["cleanup"]
+        __STAGES__: ClassVar[list[StageType]] = ["stage1", "stage2"]
+        __CLEANUP__: ClassVar[list[StageType]] = ["cleanup"]
 
         async def stage1(self):
             pass

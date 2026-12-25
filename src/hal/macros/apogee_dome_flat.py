@@ -10,13 +10,17 @@ from __future__ import annotations
 
 import asyncio
 
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from clu.legacy.tron import TronKey
 
 from hal import config
 from hal.exceptions import MacroError
 from hal.macros import Macro
+
+
+if TYPE_CHECKING:
+    from hal.macros.macro import StageType
 
 
 __all__ = ["APOGEEDomeFlatMacro"]
@@ -27,9 +31,9 @@ class APOGEEDomeFlatMacro(Macro):
 
     name = "apogee_dome_flat"
 
-    __PRECONDITIONS__: ClassVar[list[str]] = ["gang_at_cart"]
-    __STAGES__: ClassVar[list[str | tuple]] = [("ffs", "open_shutter"), "expose"]
-    __CLEANUP__: ClassVar[list[str]] = ["cleanup"]
+    __PRECONDITIONS__: ClassVar[list[StageType]] = ["gang_at_cart"]
+    __STAGES__: ClassVar[list[StageType]] = [("ffs", "open_shutter"), "expose"]
+    __CLEANUP__: ClassVar[list[StageType]] = ["cleanup"]
 
     __ffs_initial_state: str | None = None
 

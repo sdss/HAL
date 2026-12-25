@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import enum
+import inspect
 import warnings
 from collections import defaultdict
-from collections.abc import Coroutine
 from contextlib import suppress
 
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -25,6 +25,8 @@ from hal.helpers.overhead import OverheadHelper
 
 
 if TYPE_CHECKING:
+    from types import CoroutineType
+
     from hal.actor import HALCommandType
 
 
@@ -37,7 +39,7 @@ StageType = str | tuple[str, ...] | list[str]
 def record_overhead(macro: Macro):
     """Runs a macro stage and records its overhead."""
 
-    async def record_overhead_wrapper(stage_coro: Coroutine[Any, Any, None]):
+    async def record_overhead_wrapper(stage_coro: CoroutineType[Any, Any, None]):
         overhead_helper = OverheadHelper(
             macro,
             stage_coro.__name__,
@@ -415,17 +417,17 @@ class Macro:
 
         return StageStatus.FAILED not in self.stage_status.values()
 
-    def _get_coros(self, stage: StageType) -> list[Coroutine]:
+    def _get_coros(self, stage: StageType) -> list[CoroutineType]:
         if isinstance(stage, str):
             stage_method = getattr(self, stage)
 
-            if not asyncio.iscoroutinefunction(stage_method):
+            if not inspect.iscoroutinefunction(stage_method):
                 raise MacroError(f"Stage function for {stage} is not a coroutine.")
 
             return [stage_method()]
 
         else:
-            coros: list[Coroutine] = []
+            coros: list[CoroutineType] = []
             for st in stage:
                 coros += self._get_coros(st)
 

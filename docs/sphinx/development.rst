@@ -1,44 +1,25 @@
 Development
 ===========
 
-``HAL`` uses `poetry <http://poetry.eustace.io/>`__ for dependency management and packaging. To work with an editable install it's recommended that you setup ``poetry`` and install ``HAL`` in a virtual environment by doing ::
+``HAL`` uses `uv <https://docs.astral.sh/uv/>`__ for dependency management and packaging. To create a virtual environment with an editable install of ``HAL`` and the development dependencies, clone the repository and run ::
 
-    poetry install
+    uv sync
 
-Pip does not support editable installs with PEP-517 yet. That means that running ``pip install -e .`` will fail because ``poetry`` doesn't use a ``setup.py`` file. As a workaround, you can use the ``create_setup.py`` file to generate a temporary ``setup.py`` file. To install ``HAL`` in editable mode without ``poetry``, do ::
+Testing
+-------
 
-    pip install --pre poetry
-    python create_setup.py
-    pip install -e .
+The tests need the `actorkeys <https://github.com/sdss/actorkeys>`__ product (``sdss5`` branch) in the Python path ::
 
-Note that this will only install the production dependencies, not the development ones. You'll need to install those manually (see ``pyproject.toml`` ``[tool.poetry.dev-dependencies]``).
+    git clone -b sdss5 https://github.com/sdss/actorkeys ../actorkeys
+    PYTHONPATH=../actorkeys/python uv run pytest tests/ -n 4
+
+They do not require a connection to Tron or to the database.
 
 Style and type checking
 -----------------------
 
-This project uses the `black <https://github.com/psf/black>`__ code style with 88-character line lengths for code and docstrings. It is recommended that you run ``black`` on save. Imports must be sorted using `isort <https://pycqa.github.io/isort/>`__. The GitHub test workflow checks all the Python file to make sure they comply with the black formatting.
+This project uses `ruff <https://docs.astral.sh/ruff/>`__ to lint and format the code and to sort the imports, with 88-character lines, and `ty <https://docs.astral.sh/ty/>`__ to check the `type hints <https://docs.python.org/3/library/typing.html>`__. Both are configured in ``pyproject.toml`` and enforced by the lint workflow. To run the same checks locally ::
 
-Configuration files for `flake8 <https://flake8.pycqa.org/en/latest/>`__, `isort <https://pycqa.github.io/isort/>`__, and `black <https://github.com/psf/black>`__ are provided and will be applied by most editors. For Visual Studio Code, the following project file is compatible with the project configuration: ::
-
-    {
-        "python.formatting.provider": "black",
-        "[python]" : {
-            "editor.codeActionsOnSave": {
-                "source.organizeImports": true
-            },
-            "editor.formatOnSave": true
-        },
-        "[markdown]": {
-            "editor.wordWrapColumn": 88
-        },
-        "[restructuredtext]": {
-            "editor.wordWrapColumn": 88
-        },
-        "editor.rulers": [88],
-        "editor.wordWrapColumn": 88,
-        "python.analysis.typeCheckingMode": "basic"
-    }
-
-This assumes that the `Python <https://marketplace.visualstudio.com/items?itemName=ms-python.python>`__ and `Pylance <https://marketplace.visualstudio.com/items?itemName=ms-python.vscode-pylance>`__ extensions are installed.
-
-This project uses `type hints <https://docs.python.org/3/library/typing.html>`__. Typing is enforced by the test workflow using `pyright <https://github.com/microsoft/pyright>`__ (in practice this means that if ``Pylance`` doesn't produce any errors in basic mode, ``pyright`` shouldn't).
+    uv run ruff check src/ tests/
+    uv run ruff format --check src/ tests/
+    uv run ty check

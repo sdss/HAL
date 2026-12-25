@@ -113,7 +113,7 @@ class OverheadHelper:
         if timestamp is None:
             return None
 
-        return datetime.datetime.fromtimestamp(timestamp, tz=datetime.timezone.utc)
+        return datetime.datetime.fromtimestamp(timestamp, tz=datetime.UTC)
 
     @staticmethod
     def get_next_macro_id():  # pragma: no cover

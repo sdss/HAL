@@ -1,5 +1,20 @@
 # Changelog
 
+## Next release
+
+### 💥 Breaking changes
+
+* Require Python 3.12 or newer.
+
+### ⚙️ Engineering
+
+* Add `AGENTS.md`.
+* Require `ruff>=0.17.0` and `ty>=1.5.0`, and fix the errors reported by the new versions.
+* Remove unused dependencies `six`, `typing-extensions`, `coverage`, and `rstcheck`, and add `click`, which is imported directly.
+* Update the workflows: type check with `ty`, use the locked version of `ruff`, test Python 3.12 to 3.15 in parallel with `pytest-xdist`, and create GitHub releases for pre-release versions.
+* Update the development documentation.
+
+
 ## 1.4.2 - October 5, 2026
 
 ### 🚀 New

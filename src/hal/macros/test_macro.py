@@ -10,9 +10,13 @@ from __future__ import annotations
 
 import asyncio
 
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from hal.macros import Macro
+
+
+if TYPE_CHECKING:
+    from hal.macros.macro import StageType
 
 
 __all__ = ["TestMacro"]
@@ -23,9 +27,9 @@ class TestMacro(Macro):
 
     name = "test"
 
-    __PRECONDITIONS__: ClassVar[list[str]] = ["prepare"]
-    __STAGES__: ClassVar[list[str | tuple[str, ...]]] = [("stage1", "stage2"), "stage3"]
-    __CLEANUP__: ClassVar[list[str]] = ["cleanup"]
+    __PRECONDITIONS__: ClassVar[list[StageType]] = ["prepare"]
+    __STAGES__: ClassVar[list[StageType]] = [("stage1", "stage2"), "stage3"]
+    __CLEANUP__: ClassVar[list[StageType]] = ["cleanup"]
 
     async def prepare(self):
         """Prepares the macro."""

@@ -96,7 +96,7 @@ todo_include_todos = False
 
 # Intersphinx mappings
 intersphinx_mapping = {
-    "python": ("https://docs.python.org/3.9", None),
+    "python": ("https://docs.python.org/3", None),
     "clu": ("https://clu.readthedocs.io/en/latest/", None),
 }
 

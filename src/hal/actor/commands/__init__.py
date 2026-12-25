@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import functools
-from re import L
 
 from typing import TYPE_CHECKING
 

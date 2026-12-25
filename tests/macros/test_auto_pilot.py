@@ -41,7 +41,7 @@ def mock_auto_pilot_macro(mocker: MockerFixture, actor: HALActor):
 
     yield actor.helpers.macros["auto_pilot"]
 
-    macro.run = orig_run  # ty: ignore[invalid-assignment]
+    macro.run = orig_run
 
 
 def test_auto_pilot_macro(actor: HALActor):
