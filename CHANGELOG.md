@@ -51,8 +51,8 @@
   * Use the `slew_offsets` in the configuration file, which were ignored. The rotator offset at LCO is now zero, so the pointing does not change.
 * [#74](https://github.com/sdss/hal/pull/74):
   * Fix the definition of `additionalProperties` in the actor schema.
-  * A partial `goto-field` only marks the configuration as complete if the telescope has been slewed and the robots reconfigured, also in previous runs. Otherwise, the auto-pilot runs `goto-field`.
   * If `expose` is cancelled or fails while APOGEE is exposing, the APOGEE shutter is closed when the exposure finishes and not immediately.
+  * `expose --count-boss N` without `--count-apogee` takes one APOGEE dither pair for each BOSS exposure, as `--count N`. Previously, it did not take any APOGEE exposures.
 
 ### 💥 Breaking changes
 

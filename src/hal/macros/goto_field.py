@@ -22,7 +22,6 @@ from hal.macros import Macro
 
 
 if TYPE_CHECKING:
-    from hal.helpers.jaeger import Configuration
     from hal.macros.macro import StageType
 
 __all__ = ["GotoFieldAPOMacro"]
@@ -377,14 +376,11 @@ class _GotoFieldBaseMacro(Macro):
     def _mark_design_as_goto_complete(self):
         """Marks the design as goto_complete."""
 
-        configuration = self.helpers.jaeger.configuration
-
-        if configuration is not None:
-            # Keep track of the stages completed by previous runs of the macro.
-            configuration.goto_stages.update(
-                stage for stage in self.flat_stages if self.is_stage_done(stage)
-            )
-            configuration.goto_complete = self._is_goto_complete(configuration)
+        if self.helpers.jaeger.configuration is not None:
+            if self._is_goto_complete():
+                self.helpers.jaeger.configuration.goto_complete = True
+            else:
+                self.helpers.jaeger.configuration.goto_complete = False
 
     def _get_pointing(self):
         """Returns the configuration pointing."""
@@ -413,15 +409,16 @@ class _GotoFieldBaseMacro(Macro):
             self.command.info(f"Setting guide offset to {offset}.")
             await self.send_command("cherno", f"offset {offset}")
 
-    def _is_goto_complete(self, configuration: Configuration):
+    def _is_goto_complete(self):
         """Determines whether we can mark the configuration as ``goto_complete```.
 
         The stage at which we mark the configuration as ``goto_complete`` depends
         on what stages we are running, but it is always after the last stage
         before acquisition.
 
-        In addition, if the design requires slewing the telescope or reconfiguring the
-        robots, that must have been done, either now or in a previous run.
+        Only the selected stages are considered. A partial ``goto-field`` marks the
+        configuration as complete, since not all the configurations require all the
+        stages (for example, a cloned configuration may only need new arcs).
 
         """
 
@@ -431,9 +428,7 @@ class _GotoFieldBaseMacro(Macro):
             if not self.is_stage_done(stage):
                 return False
 
-        required = {"slew", "reconfigure"} & set(configuration.get_goto_field_stages())
-
-        return required <= configuration.goto_stages
+        return True
 
     async def _close_ffs(self, wait: bool = True):
         """Closes the FFS."""

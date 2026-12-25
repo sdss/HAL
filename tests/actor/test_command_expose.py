@@ -131,6 +131,43 @@ async def test_command_expose_count_apogee_boss(actor: HALActor, macro):
     assert macro.expose_helper.apogee_exps[0].exptime == 900
 
 
+@pytest.mark.parametrize("options", ["", " --no-pairs", " -b 400", " -a 500"])
+async def test_command_expose_count_boss(actor: HALActor, macro, options: str):
+    """With only --count-boss the exposures are the same as with --count."""
+
+    exposures = []
+    for count in ["--count 3", "--count-boss 3"]:
+        cmd = await actor.invoke_mock_command(f"expose {count}{options}")
+        assert cmd.status.did_succeed
+
+        helper = macro.expose_helper
+        exposures.append(
+            (
+                [exp.exptime for exp in helper.boss_exps],
+                [exp.exptime for exp in helper.apogee_exps],
+                helper.params.readout_matching,
+            )
+        )
+
+    assert exposures[0] == exposures[1]
+    assert len(exposures[1][0]) == 3
+    assert len(exposures[1][1]) == (3 if "no-pairs" in options else 6)
+
+
+async def test_command_expose_count_boss_no_apogee(actor: HALActor, macro):
+    await actor.invoke_mock_command("expose --count-boss 3 -A")
+
+    assert len(macro.expose_helper.boss_exps) == 3
+    assert len(macro.expose_helper.apogee_exps) == 0
+
+
+async def test_command_expose_count_boss_zero_apogee(actor: HALActor, macro):
+    await actor.invoke_mock_command("expose --count-boss 3 --count-apogee 0")
+
+    assert len(macro.expose_helper.boss_exps) == 3
+    assert len(macro.expose_helper.apogee_exps) == 0
+
+
 async def test_command_expose_fails_exposure_time(actor: HALActor, macro):
     cmd = actor.invoke_mock_command("expose -t 900 -b 400")
     await cmd
@@ -196,7 +233,8 @@ async def test_command_expose_with_run(actor: HALActor, mock_run):
     assert helpers.apogee.expose.call_count == 4
 
 
-async def test_command_expose_modify(actor: HALActor, mock_run, mocker):
+@pytest.mark.parametrize("count", ["-c 2", "--count-boss 2"])
+async def test_command_expose_modify(actor: HALActor, mock_run, mocker, count: str):
     started = asyncio.Event()
     release = asyncio.Event()
 
@@ -219,7 +257,7 @@ async def test_command_expose_modify(actor: HALActor, mock_run, mocker):
     assert len(expose_macro.expose_helper.apogee_exps) == 2
 
     # Modify the macro while the first exposures are running.
-    modify_cmd = await actor.invoke_mock_command("expose -m -c 2")
+    modify_cmd = await actor.invoke_mock_command(f"expose -m {count}")
     assert modify_cmd.status.did_succeed
 
     release.set()
