@@ -280,6 +280,13 @@ class AutoPilotMacro(Macro):
         if len(expose_stages) == 0:
             raise MacroError("No instruments are enabled. Cannot expose.")
 
+        # Without BOSS there are no exposures to match, so split the time that the BOSS
+        # exposures would take between all the APOGEE exposures. This gives the same
+        # depth as when both instruments are enabled.
+        apogee_exptime = exptime
+        if "expose_boss" not in expose_stages:
+            apogee_exptime = total_time / (2 * count)  # We always take dither pairs.
+
         # Reset the exposure macro to update ETR but do not start the exposures yet.
         expose_macro.reset(
             self.command,
@@ -287,7 +294,7 @@ class AutoPilotMacro(Macro):
             count_boss=count,
             count_apogee=count,
             boss_exptime=exptime,
-            apogee_exptime=exptime,
+            apogee_exptime=apogee_exptime,
         )
 
         # Calculate the time to preload the next design and schedule it. This may
@@ -349,7 +356,7 @@ class AutoPilotMacro(Macro):
 
         # At this point we consider this configuration has been observed.
         if self.helpers.jaeger.configuration:
-            self.helpers.jaeger.configuration.observed = True
+            self.helpers.jaeger.configuration.mark_observed()
 
     async def _preload_design(
         self,

@@ -444,6 +444,30 @@ async def test_enabled_instruments(observatory, macro, mocker, enabled):
     assert apogee is ("apogee" in enabled)
 
 
+@pytest.mark.parametrize("count", [1, 2])
+async def test_apogee_exposure_time_without_boss(observatory, macro, mocker, count):
+    """APOGEE exposes for the same time whether BOSS is enabled or not."""
+
+    observatory.set_guider(2)
+    observatory.set_rms(1)
+    expose = observatory.actor.helpers.macros["expose"]
+    macro.config["count"] = count
+
+    exptimes = []
+    for enabled in [["apogee", "boss"], ["apogee"]]:
+        mocker.patch.dict(config, {"enabled_instruments": enabled})
+        await macro.expose()
+        await macro._cancel_preload_task()
+        await macro.system_state.wait_integration_done(wait_readout_done=True)
+        exptimes.append([exp.exptime for exp in expose.expose_helper.apogee_exps])
+
+    with_boss, without_boss = exptimes
+    assert len(without_boss) == len(with_boss) == count * 2
+    assert sum(without_boss) == pytest.approx(sum(with_boss), abs=len(with_boss))
+    if count == 1:
+        assert without_boss == with_boss
+
+
 async def test_no_enabled_instruments(observatory, macro, mocker):
     observatory.set_guider(2)
     observatory.set_rms(1)

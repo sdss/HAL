@@ -533,6 +533,8 @@ class ExposeMacro(Macro):
         # Keep track of the configuration that we are going to observe. A new one may
         # be loaded before the exposures finish.
         self.configuration = self.helpers.jaeger.configuration
+        if self.configuration:
+            self.configuration.readout_failed = False
 
         # Tell the helper that we're about to start exposing.
         await self.expose_helper.start()
@@ -546,6 +548,11 @@ class ExposeMacro(Macro):
         # in HAL.
         self.helpers.boss.clear_readout()
 
+        # The last readout may fail after the macro has finished.
+        on_readout_failed = None
+        if self.configuration:
+            on_readout_failed = self.configuration.mark_readout_failed
+
         await self._pause_event.wait()
 
         for exposure_info in self.expose_helper.yield_boss():
@@ -556,6 +563,7 @@ class ExposeMacro(Macro):
                 self.command,
                 exposure_info.exptime,
                 read_async=True,
+                on_readout_failed=on_readout_failed,
             )
 
             # Except for the final exposure, we wait until the readout is complete.
@@ -629,7 +637,7 @@ class ExposeMacro(Macro):
             and self.configuration
             and has_exposed
         ):
-            self.configuration.observed = True
+            self.configuration.mark_observed()
 
     async def _pause(self):
         """Pauses the execution of the macro."""

@@ -244,6 +244,57 @@ async def test_new_configuration_is_not_observed(apo, apo_macro):
     assert not jaeger.configuration.observed
 
 
+@pytest.mark.parametrize("when", ["before_cleanup", "after_macro", "new_design"])
+async def test_last_readout_fails(observatory, macro, when):
+    """The design is not observed if the last readout fails, also after the macro."""
+
+    is_apo = observatory.actor.observatory == "APO"
+    readout = "boss exposure readout" if is_apo else "yao read"
+    observatory.sent.fail(readout)
+    if when != "before_cleanup":
+        event = observatory.sent.block(readout)
+
+    jaeger = observatory.actor.helpers.jaeger
+    exposed = jaeger.configuration
+
+    macro.reset(observatory.command, count_boss=1, count_apogee=1)
+    assert await macro.run() is True
+
+    if when != "before_cleanup":
+        assert exposed.observed
+        if when == "new_design":
+            values = observatory.configuration_loaded(200, 2000, 20)
+            observatory.set("jaeger", "configuration_loaded", *values)
+            await observatory.clock.settle()
+            jaeger.configuration.observed = True
+        event.set()
+
+    for _ in range(20):
+        await observatory.clock.settle()
+
+    assert not exposed.observed
+    message = f"Design {exposed.design_id} (configuration {exposed.configuration_id})"
+    assert any(message in text for text in observatory.messages("text"))
+
+    # The current design is not affected if it is a different one.
+    if when == "new_design":
+        assert jaeger.configuration.observed
+
+    # Something else tries to mark it as observed.
+    exposed.mark_observed()
+    assert not exposed.observed
+
+
+async def test_readout_failure_is_cleared(apo, apo_macro):
+    """The design is observed if it is exposed again."""
+
+    configuration = apo.actor.helpers.jaeger.configuration
+    configuration.mark_readout_failed()
+
+    assert await apo_macro.run() is True
+    assert configuration.observed
+
+
 @pytest.mark.parametrize("reason", ["fails", "cancelled", "no_exposures"])
 async def test_configuration_is_not_observed(apo, apo_macro, reason):
     if reason == "fails":
