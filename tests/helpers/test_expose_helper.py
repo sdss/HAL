@@ -6,13 +6,29 @@
 # @Filename: test_expose_helper.py
 # @License: BSD 3-clause (http://www.opensource.org/licenses/BSD-3-Clause)
 
+from __future__ import annotations
+
 import asyncio
+
+from typing import TYPE_CHECKING
 
 import pytest
 
 from clu.command import Command
 
 from hal.macros.expose import ApogeeExposure, BossExposure, ExposeHelper, ExposeMacro
+
+from ..simulation import as_mock
+
+
+if TYPE_CHECKING:
+    from typing import Any
+
+    from pytest_mock import MockerFixture
+
+    from hal.actor import HALCommandType
+
+    from ..simulation import MockedActor
 
 
 @pytest.fixture
@@ -21,7 +37,7 @@ def macro():
 
 
 @pytest.fixture
-def command(mocker):
+def command(mocker: MockerFixture):
     command = Command()
     command.write = mocker.MagicMock()
 
@@ -45,13 +61,19 @@ def default_params():
 
 
 @pytest.fixture
-def expose_helper(macro, command, default_params):
+def expose_helper(
+    macro: ExposeMacro, command: HALCommandType, default_params: dict[str, Any]
+):
     macro.reset(command, **default_params)
 
     yield macro.expose_helper
 
 
-def _check_exposures(helper, boss_expected=None, apogee_expected=None):
+def _check_exposures(
+    helper: ExposeHelper,
+    boss_expected: list | None = None,
+    apogee_expected: list | None = None,
+):
     boss_exps = helper.boss_exps
     apogee_exps = helper.apogee_exps
 
@@ -69,7 +91,7 @@ def _check_exposures(helper, boss_expected=None, apogee_expected=None):
             assert apogee_exp.dither_position == apogee_expected[ii][1]
 
 
-async def test_expose_helper(expose_helper, command):
+async def test_expose_helper(expose_helper: ExposeHelper, command: HALCommandType):
     """Basic test of ExposeHelper."""
 
     assert isinstance(expose_helper, ExposeHelper)
@@ -80,10 +102,10 @@ async def test_expose_helper(expose_helper, command):
     await expose_helper.start()
     await asyncio.sleep(0.1)
 
-    assert len(command.write.mock_calls) == 6
+    assert len(as_mock(command.write).mock_calls) == 6
 
 
-async def test_expose_helper_no_opts(macro, command):
+async def test_expose_helper_no_opts(macro: ExposeMacro, command: HALCommandType):
     """Tests exposures with no options."""
 
     macro.reset(command)
@@ -101,7 +123,7 @@ async def test_expose_helper_no_opts(macro, command):
     )
 
 
-async def test_expose_helper_defaults(expose_helper):
+async def test_expose_helper_defaults(expose_helper: ExposeHelper):
     """Tests exposures with defaults (count=1)."""
 
     # BOSS: single exposure. Do not wait for readout, so only the flushing.
@@ -117,7 +139,7 @@ async def test_expose_helper_defaults(expose_helper):
     )
 
 
-async def test_expose_helper_yield(expose_helper):
+async def test_expose_helper_yield(expose_helper: ExposeHelper):
     """Test yield methods with default settings."""
 
     boss_exps = []
@@ -135,7 +157,9 @@ async def test_expose_helper_yield(expose_helper):
     assert apogee_exps[-1] is None
 
 
-async def test_expose_helper_count_2(macro, command, default_params):
+async def test_expose_helper_count_2(
+    macro: ExposeMacro, command: HALCommandType, default_params: dict[str, Any]
+):
     """Tests exposure with defaults and count=2."""
 
     default_params["count_apogee"] = 2
@@ -153,7 +177,7 @@ async def test_expose_helper_count_2(macro, command, default_params):
     )
 
 
-async def test_expose_helper_count_2_modify(expose_helper):
+async def test_expose_helper_count_2_modify(expose_helper: ExposeHelper):
     """Tests exposure with defaults and count=2 (modifying up from count=1)."""
 
     expose_helper.params.count_apogee = 2
@@ -250,12 +274,15 @@ async def test_expose_helper_decrease_after_started(expose_helper: ExposeHelper)
     )
 
 
-async def test_observatory(lco_actor, lco_command, monkeypatch):
+async def test_observatory(
+    lco_actor: MockedActor, lco_command: HALCommandType, monkeypatch: pytest.MonkeyPatch
+):
     """Uses the observatory of the actor, not the environment variable."""
 
     monkeypatch.setenv("OBSERVATORY", "APO")
 
     macro = lco_actor.helpers.macros["expose"]
+    assert isinstance(macro, ExposeMacro)
     macro.reset(lco_command)
 
     assert macro.expose_helper.observatory == "LCO"

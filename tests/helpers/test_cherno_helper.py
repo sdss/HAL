@@ -8,14 +8,24 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 
 from hal.exceptions import HALError
 from hal.helpers.cherno import GuiderStatus
 
 
+if TYPE_CHECKING:
+    from pytest_mock import MockerFixture
+
+    from hal.helpers.cherno import ChernoHelper
+
+    from ..simulation import SimulatedAPO
+
+
 @pytest.fixture
-def cherno(apo):
+def cherno(apo: SimulatedAPO):
     yield apo.actor.helpers.cherno
 
 
@@ -30,7 +40,13 @@ def cherno(apo):
         ("0x0", GuiderStatus.UNKNOWN, False),
     ],
 )
-async def test_guider_status(apo, cherno, value, status, is_guiding):
+async def test_guider_status(
+    apo: SimulatedAPO,
+    cherno: ChernoHelper,
+    value: str,
+    status: GuiderStatus,
+    is_guiding: bool,
+):
     apo.set("cherno", "guider_status", value)
     await apo.clock.settle()
 
@@ -38,7 +54,7 @@ async def test_guider_status(apo, cherno, value, status, is_guiding):
     assert cherno.is_guiding() is is_guiding
 
 
-async def test_guiding_at_rms(apo, cherno):
+async def test_guiding_at_rms(apo: SimulatedAPO, cherno: ChernoHelper):
     apo.set_guider(2)
     assert not cherno.guiding_at_rms(1)  # RMS is unknown
 
@@ -56,20 +72,24 @@ async def test_guiding_at_rms(apo, cherno):
     assert not cherno.guiding_at_rms(1)
 
 
-async def test_wait_for_rms(apo, cherno, mocker):
+async def test_wait_for_rms(
+    apo: SimulatedAPO, cherno: ChernoHelper, mocker: MockerFixture
+):
     mocker.patch.object(cherno, "guiding_at_rms", side_effect=[False, False, True])
 
     assert await cherno.wait_for_rms(1)
     assert apo.clock.sleeps == [0.5, 0.5]
 
 
-async def test_wait_for_rms_timeout(apo, cherno):
+async def test_wait_for_rms_timeout(apo: SimulatedAPO, cherno: ChernoHelper):
     with pytest.raises(TimeoutError):
         await cherno.wait_for_rms(1, max_wait=20)
     assert sum(apo.clock.sleeps) == pytest.approx(20, abs=1)
 
 
-async def test_wait_until_guiding(apo, cherno, mocker):
+async def test_wait_until_guiding(
+    apo: SimulatedAPO, cherno: ChernoHelper, mocker: MockerFixture
+):
     assert await cherno.wait_until_guiding(10) is False
     assert sum(apo.clock.sleeps) == 10
 
@@ -79,7 +99,7 @@ async def test_wait_until_guiding(apo, cherno, mocker):
     assert apo.clock.sleeps == [0.5, 0.5]
 
 
-async def test_acquire_blocks(apo, cherno):
+async def test_acquire_blocks(apo: SimulatedAPO, cherno: ChernoHelper):
     await cherno.acquire(
         apo.command,
         exposure_time=5,
@@ -100,7 +120,9 @@ async def test_acquire_blocks(apo, cherno):
         await cherno.acquire(apo.command, target_rms=1.0)
 
 
-async def test_acquire_continuous_does_not_block(apo, cherno):
+async def test_acquire_continuous_does_not_block(
+    apo: SimulatedAPO, cherno: ChernoHelper
+):
     await cherno.acquire(
         apo.command,
         max_exposure_time=0,
@@ -113,7 +135,7 @@ async def test_acquire_continuous_does_not_block(apo, cherno):
 
 
 @pytest.mark.parametrize("wait", [True, False])
-async def test_guide(apo, cherno, wait):
+async def test_guide(apo: SimulatedAPO, cherno: ChernoHelper, wait: bool):
     await cherno.guide(apo.command, exposure_time=10, wait_time=5, wait=wait)
     assert len(apo.sent) == int(wait)
 
@@ -123,7 +145,7 @@ async def test_guide(apo, cherno, wait):
     ]
 
 
-async def test_stop_and_reset_offsets(apo, cherno):
+async def test_stop_and_reset_offsets(apo: SimulatedAPO, cherno: ChernoHelper):
     await cherno.stop_guiding(apo.command)
     await cherno.reset_offsets(apo.command)
 
@@ -132,7 +154,9 @@ async def test_stop_and_reset_offsets(apo, cherno):
 
 @pytest.mark.parametrize("method", ["guide", "acquire"])
 @pytest.mark.parametrize("fails", [True, False])
-async def test_guide_failure_is_reported(apo, cherno, method, fails):
+async def test_guide_failure_is_reported(
+    apo: SimulatedAPO, cherno: ChernoHelper, method: str, fails: bool
+):
     """Failures are reported also when the command runs in the background."""
 
     if fails:
@@ -150,7 +174,7 @@ async def test_guide_failure_is_reported(apo, cherno, method, fails):
         assert "Guider stopped unexpectedly" in errors[0]
 
 
-async def test_guide_background_cancelled(apo, cherno):
+async def test_guide_background_cancelled(apo: SimulatedAPO, cherno: ChernoHelper):
     apo.sent.block("cherno guide")
     await cherno.guide(apo.command)
 

@@ -6,10 +6,12 @@
 # @Filename: conftest.py
 # @License: BSD 3-clause (http://www.opensource.org/licenses/BSD-3-Clause)
 
+from __future__ import annotations
+
 import asyncio
 import os
 
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 import pytest
 from pytest_mock import MockerFixture
@@ -25,7 +27,14 @@ from hal.macros import Macro, all_macros
 from hal.macros.expose import ExposeMacro
 from hal.macros.macro import StageType
 
-from .simulation import Clock, SentCommands, SimulatedAPO, SimulatedLCO
+from .simulation import Clock, MockedActor, SentCommands, SimulatedAPO, SimulatedLCO
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from unittest.mock import MagicMock
+
+    from typing import Any
 
 
 config_path = os.path.join(os.path.dirname(hal.__file__), "etc/hal.yml")
@@ -49,7 +58,7 @@ def mock_overhead_table(mocker: MockerFixture):
     mocker.patch.object(overhead, "PostgresqlDatabase")
 
     # Do not use a thread, since the simulated clock does not wait for it.
-    async def to_thread(func, *args):
+    async def to_thread(func: Callable, *args: Any):
         return func(*args)
 
     mocker.patch("asyncio.to_thread", side_effect=to_thread)
@@ -57,7 +66,7 @@ def mock_overhead_table(mocker: MockerFixture):
 
 
 @pytest.fixture(autouse=True)
-def reset_macros(mock_overhead_table, mocker: MockerFixture):
+def reset_macros(mock_overhead_table: None, mocker: MockerFixture):
     """Reinitialises the macros, which are created only once when imported."""
 
     mocker.patch.object(ExposeMacro, "_pause_event", asyncio.Event())
@@ -69,7 +78,7 @@ def reset_macros(mock_overhead_table, mocker: MockerFixture):
 
 
 @pytest.fixture
-def sent_commands(mock_send_command):
+def sent_commands(mock_send_command: None):
     """Records the commands sent to other actors and controls their result."""
 
     yield SentCommands()
@@ -106,7 +115,7 @@ async def lco_actor(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture
-def lco_command(lco_actor):
+def lco_command(lco_actor: MockedActor):
     yield Command(actor=lco_actor)
 
 
@@ -126,7 +135,10 @@ def mock_targetdb(mocker: MockerFixture):
 
 @pytest.fixture
 async def apo(
-    mock_targetdb, actor: HALActor, sent_commands: SentCommands, clock: Clock
+    mock_targetdb: MagicMock,
+    actor: MockedActor,
+    sent_commands: SentCommands,
+    clock: Clock,
 ):
     """A simulated APO, idle and ready to observe."""
 
@@ -138,7 +150,10 @@ async def apo(
 
 @pytest.fixture
 async def lco(
-    mock_targetdb, lco_actor: HALActor, sent_commands: SentCommands, clock: Clock
+    mock_targetdb: MagicMock,
+    lco_actor: MockedActor,
+    sent_commands: SentCommands,
+    clock: Clock,
 ):
     """A simulated LCO, idle and ready to observe."""
 
@@ -156,12 +171,12 @@ def observatory(request: pytest.FixtureRequest):
 
 
 @pytest.fixture
-def command(actor):
+def command(actor: MockedActor):
     yield Command(actor=actor)
 
 
 @pytest.fixture
-def macro(actor: HALActor, command: Command[HALActor]):
+def macro(actor: MockedActor, command: Command[HALActor]):
     class MacroTest(Macro):
         name = "macro_test"
 

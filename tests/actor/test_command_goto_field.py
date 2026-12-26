@@ -8,11 +8,23 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
+
+from ..simulation import as_mock
+
+
+if TYPE_CHECKING:
+    from pytest_mock import MockerFixture
+
+    from hal.macros.goto_field import GotoFieldAPOMacro
+
+    from ..simulation import SimulatedAPO
 
 
 @pytest.fixture
-def macro(apo, mocker):
+def macro(apo: SimulatedAPO, mocker: MockerFixture):
     """The goto-field macro, without running it."""
 
     macro = apo.actor.helpers.macros["goto_field"]
@@ -21,42 +33,44 @@ def macro(apo, mocker):
     yield macro
 
 
-async def test_goto_field_stages(apo, macro):
+async def test_goto_field_stages(apo: SimulatedAPO, macro: GotoFieldAPOMacro):
     cmd = await apo.actor.invoke_mock_command("goto-field -s guide,slew")
 
     assert cmd.status.did_succeed
     assert macro.stages == ["prepare", "slew", "guide", "cleanup"]
-    macro.run.assert_called_once()
+    as_mock(macro.run).assert_called_once()
 
 
-async def test_goto_field_invalid_stage(apo, macro):
+async def test_goto_field_invalid_stage(apo: SimulatedAPO, macro: GotoFieldAPOMacro):
     cmd = await apo.actor.invoke_mock_command("goto-field -s slew,bad")
 
     assert cmd.status.did_fail
-    macro.run.assert_not_called()
+    as_mock(macro.run).assert_not_called()
 
 
-async def test_goto_field_list_stages(apo, macro):
+async def test_goto_field_list_stages(apo: SimulatedAPO, macro: GotoFieldAPOMacro):
     cmd = await apo.actor.invoke_mock_command("goto-field --list-stages")
 
     assert cmd.status.did_succeed
     assert "fvc" in cmd.replies.get("all_stages")
-    macro.run.assert_not_called()
+    as_mock(macro.run).assert_not_called()
 
 
-async def test_goto_field_fails(apo, macro):
-    macro.run.return_value = False
+async def test_goto_field_fails(apo: SimulatedAPO, macro: GotoFieldAPOMacro):
+    as_mock(macro.run).return_value = False
     cmd = await apo.actor.invoke_mock_command("goto-field -s guide")
     assert cmd.status.did_fail
 
 
-async def test_goto_field_auto_with_stages(apo, macro):
+async def test_goto_field_auto_with_stages(apo: SimulatedAPO, macro: GotoFieldAPOMacro):
     cmd = await apo.actor.invoke_mock_command("goto-field --auto -s slew")
     assert cmd.status.did_fail
     assert "--auto cannot be used with custom stages" in cmd.replies.get("error")
 
 
-async def test_goto_field_auto_no_configuration(apo, macro):
+async def test_goto_field_auto_no_configuration(
+    apo: SimulatedAPO, macro: GotoFieldAPOMacro
+):
     apo.actor.helpers.jaeger.configuration = None
 
     cmd = await apo.actor.invoke_mock_command("goto-field --auto")
@@ -64,37 +78,37 @@ async def test_goto_field_auto_no_configuration(apo, macro):
     assert "No configuration loaded" in cmd.replies.get("error")
 
 
-async def test_goto_field_auto_cloned(apo, macro):
-    apo.actor.helpers.jaeger.configuration.cloned = True
+async def test_goto_field_auto_cloned(apo: SimulatedAPO, macro: GotoFieldAPOMacro):
+    apo.configuration.cloned = True
 
     cmd = await apo.actor.invoke_mock_command("goto-field --auto")
     assert cmd.status.did_succeed
-    macro.run.assert_not_called()
+    as_mock(macro.run).assert_not_called()
 
 
-async def test_goto_field_macro_running(apo, macro):
+async def test_goto_field_macro_running(apo: SimulatedAPO, macro: GotoFieldAPOMacro):
     apo.actor.helpers.macros["expose"]._running = True
 
     cmd = await apo.actor.invoke_mock_command("goto-field --auto")
     assert cmd.status.did_fail
     assert "A macro is already running." in cmd.replies.get("error")
-    macro.run.assert_not_called()
+    as_mock(macro.run).assert_not_called()
 
 
-async def test_goto_field_all_stages(apo, macro):
+async def test_goto_field_all_stages(apo: SimulatedAPO, macro: GotoFieldAPOMacro):
     """All the stages run if neither --auto nor --stages are used."""
 
     cmd = await apo.actor.invoke_mock_command("goto-field")
 
     assert cmd.status.did_succeed
     assert macro.stages == ["prepare", *macro.__STAGES__, "cleanup"]
-    macro.run.assert_called_once()
+    as_mock(macro.run).assert_called_once()
 
 
-async def test_goto_field_with_hartmann(apo, macro):
+async def test_goto_field_with_hartmann(apo: SimulatedAPO, macro: GotoFieldAPOMacro):
     """The Hartmann stage is added without modifying the original stages."""
 
-    configuration = apo.actor.helpers.jaeger.configuration
+    configuration = apo.configuration
     stages = configuration.get_goto_field_stages()
     assert "boss_hartmann" not in stages
 
@@ -123,14 +137,16 @@ async def test_goto_field_with_hartmann(apo, macro):
         ),
     ],
 )
-async def test_goto_field_fixed_position(apo, options, expected):
+async def test_goto_field_fixed_position(
+    apo: SimulatedAPO, options: str, expected: str
+):
     cmd = await apo.actor.invoke_mock_command(f"goto-field -s slew {options}")
 
     assert cmd.status.did_succeed
     assert apo.sent.to("tcc")[-2:] == [expected, "axis stop rot"]
 
 
-async def test_goto_field_fixed_position_is_reset(apo):
+async def test_goto_field_fixed_position_is_reset(apo: SimulatedAPO):
     """The options only apply to one run."""
 
     options = "-s slew --fixed-rot --fixed-altaz"

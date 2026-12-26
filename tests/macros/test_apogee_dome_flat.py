@@ -8,15 +8,28 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 
 from hal.exceptions import MacroError
 
 
+if TYPE_CHECKING:
+    from pytest_mock import MockerFixture
+
+    from hal.actor import HALCommandType
+    from hal.macros.apogee_dome_flat import APOGEEDomeFlatMacro
+
+    from ..simulation import MockedActor, SimulatedAPO
+
+
 pytestmark = [pytest.mark.asyncio]
 
 
-async def test_apogee_dome_flat_gang_not_at_cart(actor, command):
+async def test_apogee_dome_flat_gang_not_at_cart(
+    actor: MockedActor, command: HALCommandType
+):
     macro = actor.helpers.macros["apogee_dome_flat"]
     macro.reset(command=command)
 
@@ -30,7 +43,9 @@ async def test_apogee_dome_flat_gang_not_at_cart(actor, command):
     assert "e" in reply_codes
 
 
-async def test_apogee_dome_flat_succeeds(actor, command, mocker):
+async def test_apogee_dome_flat_succeeds(
+    actor: MockedActor, command: HALCommandType, mocker: MockerFixture
+):
     mocker.patch.object(
         actor.helpers.apogee.gang_helper,
         "at_cartridge",
@@ -55,14 +70,14 @@ async def test_apogee_dome_flat_succeeds(actor, command, mocker):
 
 
 @pytest.fixture
-def macro(apo):
+def macro(apo: SimulatedAPO):
     macro = apo.actor.helpers.macros["apogee_dome_flat"]
     macro.reset(command=apo.command)
 
     yield macro
 
 
-async def test_apogee_dome_flat_ffs_open(apo, macro):
+async def test_apogee_dome_flat_ffs_open(apo: SimulatedAPO, macro: APOGEEDomeFlatMacro):
     """The FFS are closed for the flat and then reopened."""
 
     apo.set_ffs("10")
@@ -78,7 +93,9 @@ async def test_apogee_dome_flat_ffs_open(apo, macro):
 
 
 @pytest.mark.parametrize("is_open", [True, False])
-async def test_apogee_dome_flat_shutter_in_position(apo, macro, is_open):
+async def test_apogee_dome_flat_shutter_in_position(
+    apo: SimulatedAPO, macro: APOGEEDomeFlatMacro, is_open: bool
+):
     """The shutter is not opened if already open, but is always closed."""
 
     apo.set("apogee", "shutterLimitSwitch", is_open, not is_open)
@@ -93,7 +110,9 @@ async def test_apogee_dome_flat_shutter_in_position(apo, macro, is_open):
 
 
 @pytest.mark.parametrize("command", ["open", "close"])
-async def test_apogee_dome_flat_shutter_fails(apo, macro, command):
+async def test_apogee_dome_flat_shutter_fails(
+    apo: SimulatedAPO, macro: APOGEEDomeFlatMacro, command: str
+):
     apo.sent.fail(f"apogee shutter {command}")
 
     assert await macro.run() is False
@@ -102,7 +121,9 @@ async def test_apogee_dome_flat_shutter_fails(apo, macro, command):
     assert exposed is (command == "close")
 
 
-async def test_apogee_dome_flat_ffs_unknown(apo, macro):
+async def test_apogee_dome_flat_ffs_unknown(
+    apo: SimulatedAPO, macro: APOGEEDomeFlatMacro
+):
     apo.set_ffs("00")
 
     assert await macro.run() is False
@@ -112,7 +133,14 @@ async def test_apogee_dome_flat_ffs_unknown(apo, macro):
 
 
 @pytest.mark.parametrize("n_read,state,flashes", [(3, "Reading", True), (2, "Done", 0)])
-async def test_flash_lamps(apo, macro, mocker, n_read, state, flashes):
+async def test_flash_lamps(
+    apo: SimulatedAPO,
+    macro: APOGEEDomeFlatMacro,
+    mocker: MockerFixture,
+    n_read: int,
+    state: str,
+    flashes: int,
+):
     lamp_off = mocker.MagicMock()
     lamp_off.status.did_fail = False
     send_command = mocker.AsyncMock(return_value=lamp_off)
@@ -139,7 +167,9 @@ async def test_flash_lamps(apo, macro, mocker, n_read, state, flashes):
     assert send_command.call_count == int(flashes)
 
 
-async def test_flash_lamps_fails(apo, macro, mocker):
+async def test_flash_lamps_fails(
+    apo: SimulatedAPO, macro: APOGEEDomeFlatMacro, mocker: MockerFixture
+):
     key = mocker.MagicMock(value=[])
     assert await macro._flash_lamps(key) is None
 
@@ -156,7 +186,7 @@ async def test_flash_lamps_fails(apo, macro, mocker):
         await macro._flash_lamps(key)
 
 
-async def test_ffs_state_is_reset(apo, macro):
+async def test_ffs_state_is_reset(apo: SimulatedAPO, macro: APOGEEDomeFlatMacro):
     apo.set_ffs("10")
     await macro.run()
 

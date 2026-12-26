@@ -10,11 +10,23 @@ from __future__ import annotations
 
 import asyncio
 
+from typing import TYPE_CHECKING
+
 import pytest
 
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from pytest_mock import MockerFixture
+
+    from hal.helpers.scripts import Scripts
+
+    from ..simulation import MockedActor
+
+
 @pytest.fixture
-def scripts(actor, tmp_path):
+def scripts(actor: MockedActor, tmp_path: Path):
     scripts = actor.helpers.scripts
     scripts.path = tmp_path
     (tmp_path / "good.inp").write_text("10.0 mcp ff.on\napogee status\n")
@@ -22,13 +34,13 @@ def scripts(actor, tmp_path):
     yield scripts
 
 
-async def test_script_list(actor, scripts):
+async def test_script_list(actor: MockedActor, scripts: Scripts):
     cmd = await actor.invoke_mock_command("script list")
     assert cmd.status.did_succeed
     assert cmd.replies.get("available_scripts") == ["good"]
 
 
-async def test_script_get_steps(actor, scripts):
+async def test_script_get_steps(actor: MockedActor, scripts: Scripts):
     cmd = await actor.invoke_mock_command("script get-steps good")
     assert cmd.status.did_succeed
 
@@ -40,7 +52,9 @@ async def test_script_get_steps(actor, scripts):
 
 
 @pytest.mark.parametrize("result", [True, False])
-async def test_script_run(actor, scripts, mocker, result):
+async def test_script_run(
+    actor: MockedActor, scripts: Scripts, mocker: MockerFixture, result: bool
+):
     run = mocker.patch.object(scripts, "run", return_value=result)
 
     cmd = await actor.invoke_mock_command("script run good")
@@ -48,7 +62,7 @@ async def test_script_run(actor, scripts, mocker, result):
     run.assert_called_once_with("good", cmd)
 
 
-async def test_script_run_fails(actor, scripts):
+async def test_script_run_fails(actor: MockedActor, scripts: Scripts):
     cmd = await actor.invoke_mock_command("script run bad")
     assert cmd.status.did_fail
 
@@ -58,7 +72,7 @@ async def test_script_run_fails(actor, scripts):
     assert "A macro is already running." in cmd.replies.get("error")
 
 
-async def test_script_running_and_cancel(actor, scripts):
+async def test_script_running_and_cancel(actor: MockedActor, scripts: Scripts):
     task = asyncio.create_task(asyncio.Event().wait())
     scripts.running["good"] = task
 

@@ -8,18 +8,30 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 
 from hal.exceptions import HALError
 from hal.helpers.jaeger import Configuration
 
 
+if TYPE_CHECKING:
+    from unittest.mock import MagicMock
+
+    from typing import Any
+
+    from hal.helpers.jaeger import JaegerHelper
+
+    from ..simulation import SimulatedAPO, SimulatedLCO, SimulatedObservatory
+
+
 @pytest.fixture
-def jaeger(apo):
+def jaeger(apo: SimulatedAPO):
     yield apo.actor.helpers.jaeger
 
 
-async def _load(simulation, *args, **kwargs):
+async def _load(simulation: SimulatedObservatory, *args: Any, **kwargs: Any):
     """Loads a configuration."""
 
     values = simulation.configuration_loaded(*args, **kwargs)
@@ -27,7 +39,9 @@ async def _load(simulation, *args, **kwargs):
     await simulation.clock.settle()
 
 
-async def _preload(simulation, design_id: int, cloned: bool = False):
+async def _preload(
+    simulation: SimulatedObservatory, design_id: int, cloned: bool = False
+):
     """Preloads a design."""
 
     simulation.set("jaeger", "preloaded_is_cloned", cloned)
@@ -35,7 +49,7 @@ async def _preload(simulation, design_id: int, cloned: bool = False):
     await simulation.clock.settle()
 
 
-async def test_configuration(apo, mock_targetdb):
+async def test_configuration(apo: SimulatedAPO, mock_targetdb: MagicMock):
     configuration = Configuration(apo.actor, 1, loaded=True)
 
     assert configuration.field_id == 12345
@@ -43,7 +57,7 @@ async def test_configuration(apo, mock_targetdb):
     assert not configuration.is_rm_field
 
 
-async def test_configuration_no_design(apo, mock_targetdb):
+async def test_configuration_no_design(apo: SimulatedAPO, mock_targetdb: MagicMock):
     mock_targetdb.reset_mock()
     configuration = Configuration(apo.actor, -999, loaded=True)
 
@@ -55,14 +69,18 @@ async def test_configuration_no_design(apo, mock_targetdb):
     "design_mode,is_rm_field",
     [("dark_rm", True), ("dark_monit_eng", True), ("dark_time", False)],
 )
-async def test_configuration_rm(apo, mock_targetdb, design_mode, is_rm_field):
+async def test_configuration_rm(
+    apo: SimulatedAPO, mock_targetdb: MagicMock, design_mode: str, is_rm_field: bool
+):
     select = mock_targetdb.Design.select.return_value.where.return_value
     select.scalar.return_value = design_mode
 
     assert Configuration(apo.actor, 1, loaded=True).is_rm_field is is_rm_field
 
 
-async def test_configuration_database_errors(apo, mock_targetdb):
+async def test_configuration_database_errors(
+    apo: SimulatedAPO, mock_targetdb: MagicMock
+):
     select = mock_targetdb.Design.select.return_value.where.return_value
 
     select.scalar.return_value = None
@@ -79,7 +97,9 @@ async def test_configuration_database_errors(apo, mock_targetdb):
 
 
 @pytest.mark.parametrize("reconnects", [True, False])
-async def test_configuration_reconnects(apo, mock_targetdb, reconnects):
+async def test_configuration_reconnects(
+    apo: SimulatedAPO, mock_targetdb: MagicMock, reconnects: bool
+):
     mock_targetdb.database.connected = False
     mock_targetdb.database.connect.return_value = reconnects
 
@@ -98,7 +118,9 @@ async def test_configuration_reconnects(apo, mock_targetdb, reconnects):
         ({}, "new_field_stages"),
     ],
 )
-async def test_get_goto_field_stages(observatory, kwargs, expected):
+async def test_get_goto_field_stages(
+    observatory: SimulatedObservatory, kwargs: dict[str, Any], expected: str
+):
     actor = observatory.actor
     auto_mode = actor.config["macros"]["goto_field"]["auto_mode"]
 
@@ -111,7 +133,7 @@ async def test_get_goto_field_stages(observatory, kwargs, expected):
     assert "boss_hartmann" not in configuration.get_goto_field_stages()
 
 
-async def test_get_goto_field_stages_rm(observatory):
+async def test_get_goto_field_stages_rm(observatory: SimulatedObservatory):
     actor = observatory.actor
     configuration = Configuration(actor, 1, loaded=True)
     configuration.is_rm_field = True
@@ -119,34 +141,37 @@ async def test_get_goto_field_stages_rm(observatory):
     assert "boss_flat" in configuration.get_goto_field_stages()
 
 
-async def test_configuration_loaded(apo, jaeger):
+async def test_configuration_loaded(apo: SimulatedAPO, jaeger: JaegerHelper):
     await _load(apo, 2, 100, 5)
 
-    assert jaeger.configuration.configuration_id == 2
-    assert jaeger.configuration.design_id == 100
-    assert jaeger.configuration.field_id == 5
-    assert jaeger.configuration.loaded
-    assert jaeger.configuration.new_field
+    assert apo.configuration.configuration_id == 2
+    assert apo.configuration.design_id == 100
+    assert apo.configuration.field_id == 5
+    assert apo.configuration.loaded
+    assert apo.configuration.new_field
     assert apo.messages("text")[-1] == (
         '"New configuration: design_id=100, field_id=5."'
     )
 
 
 @pytest.mark.parametrize("goto_complete", [True, False])
-async def test_configuration_loaded_repeat_field(apo, jaeger, goto_complete):
+async def test_configuration_loaded_repeat_field(
+    apo: SimulatedAPO, jaeger: JaegerHelper, goto_complete: bool
+):
     await _load(apo, 2, 100, 5)
-    jaeger.configuration.goto_complete = goto_complete
+    apo.configuration.goto_complete = goto_complete
 
     await _load(apo, 3, 101, 5)
 
-    assert jaeger.configuration.new_field is not goto_complete
+    assert apo.configuration.new_field is not goto_complete
     assert jaeger._previous[-1].configuration_id == 2
 
 
-async def test_preload_and_load(apo, jaeger):
+async def test_preload_and_load(apo: SimulatedAPO, jaeger: JaegerHelper):
     await _preload(apo, 200, cloned=False)
 
     preloaded = jaeger.preloaded
+    assert preloaded is not None
     assert preloaded.design_id == 200
     assert preloaded.preloaded
     assert not preloaded.cloned
@@ -160,7 +185,7 @@ async def test_preload_and_load(apo, jaeger):
     assert preloaded.configuration_id == 10
 
 
-async def test_preload_cleared(apo, jaeger):
+async def test_preload_cleared(apo: SimulatedAPO, jaeger: JaegerHelper):
     await _preload(apo, 200)
     await _preload(apo, -999)
 
@@ -171,37 +196,41 @@ async def test_preload_cleared(apo, jaeger):
     "field_ids,is_repeat",
     [((1, 2), False), ((1, 1), True), ((None, None), False), ((1, None), False)],
 )
-async def test_preloaded_unknown_field(lco, mock_targetdb, field_ids, is_repeat):
+async def test_preloaded_unknown_field(
+    lco: SimulatedLCO,
+    mock_targetdb: MagicMock,
+    field_ids: tuple[int | None, int | None],
+    is_repeat: bool,
+):
     """If the database fails uses the field reported by jaeger.
 
     At LCO the telescope is not slewed for repeat fields.
 
     """
 
-    jaeger = lco.actor.helpers.jaeger
     mock_targetdb.Design.get_by_id.side_effect = RuntimeError("no database")
 
     for design_id, field_id in zip([200, 201], field_ids, strict=True):
         await _preload(lco, design_id)
         await _load(lco, design_id, design_id, field_id)
-        jaeger.configuration.goto_complete = True
+        lco.configuration.goto_complete = True
 
-    assert jaeger.configuration.design_id == 201
-    assert jaeger.configuration.field_id == field_ids[1]
-    assert jaeger.configuration.new_field is not is_repeat
+    assert lco.configuration.design_id == 201
+    assert lco.configuration.field_id == field_ids[1]
+    assert lco.configuration.new_field is not is_repeat
 
-    slews = "slew" in jaeger.configuration.get_goto_field_stages()
+    slews = "slew" in lco.configuration.get_goto_field_stages()
     assert slews is not is_repeat
 
 
-async def test_is_folded(apo, jaeger):
+async def test_is_folded(apo: SimulatedAPO, jaeger: JaegerHelper):
     assert await jaeger.is_folded(apo.command) is True
 
     apo.sent.reply("jaeger unwind --status", folded=[False])
     assert await jaeger.is_folded(apo.command) is False
 
 
-async def test_is_folded_bypassed(apo, jaeger):
+async def test_is_folded_bypassed(apo: SimulatedAPO, jaeger: JaegerHelper):
     # This is what _send_command() returns if the helper is bypassed.
     apo.sent.reply("jaeger unwind --status")
 
@@ -221,7 +250,13 @@ async def test_is_folded_bypassed(apo, jaeger):
         ),
     ],
 )
-async def test_commands(apo, jaeger, method, kwargs, expected):
+async def test_commands(
+    apo: SimulatedAPO,
+    jaeger: JaegerHelper,
+    method: str,
+    kwargs: dict[str, Any],
+    expected: str,
+):
     assert await getattr(jaeger, method)(apo.command, **kwargs) is True
     assert apo.sent == [f"jaeger {expected}"]
 
@@ -231,12 +266,12 @@ async def test_commands(apo, jaeger, method, kwargs, expected):
     assert "Failed" in apo.messages("error")[-1]
 
 
-async def test_load_from_queue_negative_delay(apo, jaeger):
+async def test_load_from_queue_negative_delay(apo: SimulatedAPO, jaeger: JaegerHelper):
     await jaeger.load_from_queue(apo.command, extra_epoch_delay=-10)
     assert apo.sent == ["jaeger configuration load --extra-epoch-delay 0"]
 
 
-async def test_from_preloaded(apo, jaeger):
+async def test_from_preloaded(apo: SimulatedAPO, jaeger: JaegerHelper):
     await jaeger.from_preloaded(apo.command)
 
     assert apo.sent == ["jaeger configuration load --from-preloaded"]

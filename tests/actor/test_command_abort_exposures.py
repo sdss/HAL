@@ -19,12 +19,12 @@ from hal.exceptions import HALError
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
-    from hal.actor import HALActor
+    from ..simulation import MockedActor
 
 
 @pytest.mark.parametrize("observatory", ["LCO", "APO"])
 async def test_abort_exposures(
-    actor: HALActor,
+    actor: MockedActor,
     mocker: MockerFixture,
     monkeypatch: pytest.MonkeyPatch,
     observatory: str,
@@ -49,7 +49,7 @@ async def test_abort_exposures(
 
 
 async def test_abort_exposures_no_exposure_to_abort(
-    actor: HALActor,
+    actor: MockedActor,
     mocker: MockerFixture,
 ):
     apogee = actor.helpers.apogee
@@ -64,7 +64,7 @@ async def test_abort_exposures_no_exposure_to_abort(
     assert cmd.status.did_succeed
 
 
-async def test_abort_exposures_abort_fails(actor: HALActor, mocker: MockerFixture):
+async def test_abort_exposures_abort_fails(actor: MockedActor, mocker: MockerFixture):
     apogee = actor.helpers.apogee
     boss = actor.helpers.boss
 
@@ -82,7 +82,7 @@ async def test_abort_exposures_abort_fails(actor: HALActor, mocker: MockerFixtur
 
 
 async def test_abort_exposures_abort_fails_unknown(
-    actor: HALActor,
+    actor: MockedActor,
     mocker: MockerFixture,
 ):
     apogee = actor.helpers.apogee
@@ -101,7 +101,7 @@ async def test_abort_exposures_abort_fails_unknown(
     assert "Unknown error" in error
 
 
-async def test_abort_exposures_never_idle(actor: HALActor, mocker: MockerFixture):
+async def test_abort_exposures_never_idle(actor: MockedActor, mocker: MockerFixture):
     """The command fails if the cameras do not become idle."""
 
     mocker.patch.dict(config["timeouts"], {"abort_exposures": 0.1})

@@ -8,17 +8,29 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 
 from hal.exceptions import HALError
 
 
+if TYPE_CHECKING:
+    from typing import Any
+
+    from pytest_mock import MockerFixture
+
+    from hal.helpers.tcc import TCCHelper
+
+    from ..simulation import SimulatedAPO
+
+
 @pytest.fixture
-def tcc(apo):
+def tcc(apo: SimulatedAPO):
     yield apo.actor.helpers.tcc
 
 
-async def test_goto_position(apo, tcc):
+async def test_goto_position(apo: SimulatedAPO, tcc: TCCHelper):
     await tcc.goto_position(apo.command, "stow")
 
     assert len(apo.sent) == 1
@@ -30,7 +42,9 @@ async def test_goto_position(apo, tcc):
     assert not tcc.is_slewing
 
 
-async def test_goto_position_fails(apo, tcc, mocker):
+async def test_goto_position_fails(
+    apo: SimulatedAPO, tcc: TCCHelper, mocker: MockerFixture
+):
     with pytest.raises(HALError, match="Cannot find goto position 'bad'"):
         await tcc.goto_position(apo.command, "bad")
 
@@ -50,7 +64,7 @@ async def test_goto_position_fails(apo, tcc, mocker):
     assert apo.sent == []
 
 
-async def test_do_slew_radec(apo, tcc):
+async def test_do_slew_radec(apo: SimulatedAPO, tcc: TCCHelper):
     coords = {"ra": 10.0, "dec": 20.0, "rot": 5.0}
 
     await tcc.do_slew(apo.command, coords, rotwrap="nearest", keep_offsets=False)
@@ -66,13 +80,13 @@ async def test_do_slew_radec(apo, tcc):
     ]
 
 
-async def test_do_slew_track_command(apo, tcc):
+async def test_do_slew_track_command(apo: SimulatedAPO, tcc: TCCHelper):
     assert await tcc.do_slew(apo.command, track_command="track 1, 2 mount") is True
     assert apo.sent == ["tcc track 1, 2 mount"]
 
 
-async def test_do_slew_offset(apo, tcc):
-    coords = {"alt": 3600, "az": 1800, "rot": 0}
+async def test_do_slew_offset(apo: SimulatedAPO, tcc: TCCHelper):
+    coords = {"alt": 3600.0, "az": 1800.0, "rot": 0.0}
     await tcc.do_slew(apo.command, coords, offset=True)
 
     assert apo.sent == ["tcc offset guide 0.5,1,0 /computed"]
@@ -86,25 +100,27 @@ async def test_do_slew_offset(apo, tcc):
         ({"coords": {"alt": 1}, "offset": True}, "No alt/az offsets"),
     ],
 )
-async def test_do_slew_bad_coordinates(apo, tcc, kwargs, message):
+async def test_do_slew_bad_coordinates(
+    apo: SimulatedAPO, tcc: TCCHelper, kwargs: dict[str, Any], message: str
+):
     with pytest.raises(HALError, match=message):
         await tcc.do_slew(apo.command, **kwargs)
     assert apo.sent == []
 
 
-async def test_do_slew_offset_without_rot(apo, tcc):
+async def test_do_slew_offset_without_rot(apo: SimulatedAPO, tcc: TCCHelper):
     await tcc.do_slew(apo.command, {"alt": 3600, "az": 1800}, offset=True)
     assert apo.sent == ["tcc offset guide 0.5,1,0 /computed"]
 
 
-async def test_do_slew_axes_not_clear(apo, tcc):
+async def test_do_slew_axes_not_clear(apo: SimulatedAPO, tcc: TCCHelper):
     apo.set("tcc", "rotStat", 0.0, 0.0, 0.0, 1)
 
     with pytest.raises(HALError, match="Some axes are not clear"):
         await tcc.do_slew(apo.command, track_command="track")
 
 
-async def test_do_slew_command_fails(apo, tcc):
+async def test_do_slew_command_fails(apo: SimulatedAPO, tcc: TCCHelper):
     apo.sent.fail("tcc track")
     apo.set("tcc", "axisCmdState", "Tracking", "Halted", "Tracking")
     apo.set("tcc", "axisErrCode", "OK", "MinPos", "OK")
@@ -119,7 +135,7 @@ async def test_do_slew_command_fails(apo, tcc):
     assert not tcc.is_slewing
 
 
-async def test_do_slew_ends_with_bad_bits(apo, tcc):
+async def test_do_slew_ends_with_bad_bits(apo: SimulatedAPO, tcc: TCCHelper):
     apo.sent.on("tcc track", lambda: apo.set("tcc", "azStat", 0.0, 0.0, 0.0, 0x2))
 
     with pytest.raises(HALError, match="Failed to complete slew"):
@@ -128,7 +144,7 @@ async def test_do_slew_ends_with_bad_bits(apo, tcc):
     assert "0x2,0x0,0x0" in apo.messages("error")[-1]
 
 
-async def test_axis_stop(apo, tcc):
+async def test_axis_stop(apo: SimulatedAPO, tcc: TCCHelper):
     tcc.is_slewing = True
     assert await tcc.axis_stop(apo.command) is True
     assert not tcc.is_slewing
@@ -141,7 +157,7 @@ async def test_axis_stop(apo, tcc):
         await tcc.axis_stop(apo.command)
 
 
-async def test_axes_are_clear(apo, tcc):
+async def test_axes_are_clear(apo: SimulatedAPO, tcc: TCCHelper):
     assert tcc.axes_are_clear()
 
     apo.set("tcc", "altStat", 0.0, 0.0, 0.0, 1)
@@ -161,7 +177,7 @@ async def test_axes_are_clear(apo, tcc):
     assert tcc.axes_are_clear()
 
 
-async def test_axes_are_clear_unknown_altitude(apo, tcc):
+async def test_axes_are_clear_unknown_altitude(apo: SimulatedAPO, tcc: TCCHelper):
     apo.set("tcc", "axePos", None, None, None)
     assert tcc.axes_are_clear() is False
 
@@ -170,14 +186,14 @@ async def test_axes_are_clear_unknown_altitude(apo, tcc):
     assert apo.sent == []
 
 
-async def test_check_axes_status(apo, tcc):
+async def test_check_axes_status(apo: SimulatedAPO, tcc: TCCHelper):
     assert tcc.check_axes_status("Tracking")
 
     apo.set("tcc", "axisCmdState", "Tracking", "Slewing", "Tracking")
     assert not tcc.check_axes_status("Tracking")
 
 
-async def test_bad_axis_bits(apo, tcc):
+async def test_bad_axis_bits(apo: SimulatedAPO, tcc: TCCHelper):
     apo.set("tcc", "altStat", 0.0, 0.0, 0.0, 0x2001)
 
     assert tcc.get_bad_axis_bits() == [0, 1, 0]
@@ -193,7 +209,9 @@ async def test_bad_axis_bits(apo, tcc):
 @pytest.mark.parametrize(
     "altitude,expected", [(60, "axis init"), (10, "axis init rot,alt")]
 )
-async def test_axis_init(apo, tcc, altitude, expected):
+async def test_axis_init(
+    apo: SimulatedAPO, tcc: TCCHelper, altitude: int, expected: str
+):
     apo.set("tcc", "axePos", 121.0, altitude, 0.0)
     apo.set("tcc", "azStat", 0.0, 0.0, 0.0, 1)
 
@@ -201,12 +219,12 @@ async def test_axis_init(apo, tcc, altitude, expected):
     assert apo.sent == ["tcc axis status", f"tcc {expected}"]
 
 
-async def test_axis_init_not_needed(apo, tcc):
+async def test_axis_init_not_needed(apo: SimulatedAPO, tcc: TCCHelper):
     assert await tcc.axis_init(apo.command) is True
     assert apo.sent == ["tcc axis status"]
 
 
-async def test_axis_init_fails(apo, tcc):
+async def test_axis_init_fails(apo: SimulatedAPO, tcc: TCCHelper):
     # The axis init is only sent if the axes are not clear.
     apo.set("tcc", "azStat", 0.0, 0.0, 0.0, 1)
 
@@ -230,7 +248,7 @@ async def test_axis_init_fails(apo, tcc):
 HALTED = ("Halted", "Halted", "Halted")
 
 
-async def test_wait_until_halted(apo, tcc):
+async def test_wait_until_halted(apo: SimulatedAPO, tcc: TCCHelper):
     apo.set("tcc", "axisCmdState", *HALTED)
 
     assert await tcc.wait_until_halted(5) is True
@@ -242,14 +260,18 @@ async def test_wait_until_halted(apo, tcc):
     "state",
     [("Halted", "Halting", "Halted"), ("Tracking",) * 3, (None, None, None)],
 )
-async def test_wait_until_halted_times_out(apo, tcc, state):
+async def test_wait_until_halted_times_out(
+    apo: SimulatedAPO, tcc: TCCHelper, state: tuple[str | None, ...]
+):
     apo.set("tcc", "axisCmdState", *state)
 
     assert await tcc.wait_until_halted(5) is False
     assert sum(apo.clock.sleeps) == 5
 
 
-async def test_wait_until_halted_bad_bits(apo, tcc, mocker):
+async def test_wait_until_halted_bad_bits(
+    apo: SimulatedAPO, tcc: TCCHelper, mocker: MockerFixture
+):
     """A bad bit that shows after the axes are halted restarts the count."""
 
     apo.set("tcc", "axisCmdState", *HALTED)

@@ -24,13 +24,17 @@ from hal.helpers.boss import BOSSHelper
 from hal.macros.expose import ExposeMacro
 from hal.macros.macro import StageStatus
 
+from ..simulation import as_mock
+
 
 if TYPE_CHECKING:
-    from hal.actor.actor import HALActor
+    from typing import Any
+
+    from ..simulation import MockedActor
 
 
 @pytest.fixture
-def mock_expose_macro(mocker, actor: HALActor):
+def mock_expose_macro(mocker: MockerFixture, actor: MockedActor):
     macro = actor.helpers.macros["expose"]
     orig_run = macro.run
 
@@ -42,12 +46,12 @@ def mock_expose_macro(mocker, actor: HALActor):
 
 
 @pytest.fixture
-def macro(mock_expose_macro, actor: HALActor):
+def macro(mock_expose_macro: None, actor: MockedActor):
     yield actor.helpers.macros["expose"]
 
 
 @pytest.fixture
-def mock_run(actor: HALActor, mocker):
+def mock_run(actor: MockedActor, mocker: MockerFixture):
     helpers = actor.helpers
 
     helpers.apogee = mocker.AsyncMock(autospec=APOGEEHelper)
@@ -62,12 +66,12 @@ def mock_run(actor: HALActor, mocker):
     yield
 
 
-async def test_command_expose(actor: HALActor, macro):
+async def test_command_expose(actor: MockedActor, macro: ExposeMacro):
     cmd = actor.invoke_mock_command("expose")
     await cmd
 
     assert cmd.status.did_succeed
-    macro.run.assert_called()
+    as_mock(macro.run).assert_called()
 
     assert macro.expose_helper.params.count_boss == 1
     assert macro.expose_helper.params.count_apogee == 1
@@ -76,14 +80,14 @@ async def test_command_expose(actor: HALActor, macro):
     assert len(macro.expose_helper.apogee_exps) == 2
 
 
-async def test_command_expose_count_2(actor: HALActor, macro):
+async def test_command_expose_count_2(actor: MockedActor, macro: ExposeMacro):
     await actor.invoke_mock_command("expose -c 2")
 
     assert len(macro.expose_helper.boss_exps) == 2
     assert len(macro.expose_helper.apogee_exps) == 4
 
 
-async def test_command_expose_count_2_no_pairs(actor: HALActor, macro):
+async def test_command_expose_count_2_no_pairs(actor: MockedActor, macro: ExposeMacro):
     await actor.invoke_mock_command("expose -c 2 --no-pairs")
 
     assert len(macro.expose_helper.boss_exps) == 2
@@ -95,7 +99,7 @@ async def test_command_expose_count_2_no_pairs(actor: HALActor, macro):
     assert macro.expose_helper.apogee_exps[1].exptime == 917
 
 
-async def test_command_expose_count_2_exptime(actor: HALActor, macro):
+async def test_command_expose_count_2_exptime(actor: MockedActor, macro: ExposeMacro):
     await actor.invoke_mock_command("expose -c 2 -b 400")
 
     assert len(macro.expose_helper.boss_exps) == 2
@@ -106,7 +110,7 @@ async def test_command_expose_count_2_exptime(actor: HALActor, macro):
     assert macro.expose_helper.apogee_exps[2].exptime == 209
 
 
-async def test_command_expose_apogee_exptime(actor: HALActor, macro):
+async def test_command_expose_apogee_exptime(actor: MockedActor, macro: ExposeMacro):
     await actor.invoke_mock_command("expose -a 1000")
 
     assert len(macro.expose_helper.boss_exps) == 1
@@ -119,7 +123,7 @@ async def test_command_expose_apogee_exptime(actor: HALActor, macro):
     assert macro.expose_helper.apogee_exps[1].exptime == 1000
 
 
-async def test_command_expose_count_apogee_boss(actor: HALActor, macro):
+async def test_command_expose_count_apogee_boss(actor: MockedActor, macro: ExposeMacro):
     await actor.invoke_mock_command("expose --count-apogee 2 --count-boss 1")
 
     assert len(macro.expose_helper.boss_exps) == 1
@@ -134,7 +138,7 @@ async def test_command_expose_count_apogee_boss(actor: HALActor, macro):
 @pytest.mark.parametrize("instrument", ["boss", "apogee"])
 @pytest.mark.parametrize("options", ["", " --no-pairs", " -b 400", " -a 500"])
 async def test_command_expose_count_one(
-    actor: HALActor, macro, instrument: str, options: str
+    actor: MockedActor, macro: ExposeMacro, instrument: str, options: str
 ):
     """With only one of the counts the exposures are the same as with --count."""
 
@@ -167,7 +171,7 @@ async def test_command_expose_count_one(
     ],
 )
 async def test_command_expose_count_one_instrument(
-    actor: HALActor, macro, options: str, n_boss: int, n_apogee: int
+    actor: MockedActor, macro: ExposeMacro, options: str, n_boss: int, n_apogee: int
 ):
     cmd = await actor.invoke_mock_command(f"expose {options}")
     assert cmd.status.did_succeed
@@ -176,53 +180,55 @@ async def test_command_expose_count_one_instrument(
     assert len(macro.expose_helper.apogee_exps) == n_apogee
 
 
-async def test_command_expose_fails_exposure_time(actor: HALActor, macro):
+async def test_command_expose_fails_exposure_time(
+    actor: MockedActor, macro: ExposeMacro
+):
     cmd = actor.invoke_mock_command("expose -t 900 -b 400")
     await cmd
 
     assert cmd.status.did_fail
-    macro.run.assert_not_called()
+    as_mock(macro.run).assert_not_called()
 
 
-async def test_command_expose_fails_count(actor: HALActor, macro):
+async def test_command_expose_fails_count(actor: MockedActor, macro: ExposeMacro):
     cmd = actor.invoke_mock_command("expose -c 2 --count-apogee 3")
     await cmd
 
     assert cmd.status.did_fail
-    macro.run.assert_not_called()
+    as_mock(macro.run).assert_not_called()
 
 
-async def test_command_expose_fails_reads(actor: HALActor, macro):
+async def test_command_expose_fails_reads(actor: MockedActor, macro: ExposeMacro):
     cmd = actor.invoke_mock_command("expose --reads 40 -a 500")
     await cmd
 
     assert cmd.status.did_fail
-    macro.run.assert_not_called()
+    as_mock(macro.run).assert_not_called()
 
 
-async def test_command_expose_no_boss(actor: HALActor, macro):
+async def test_command_expose_no_boss(actor: MockedActor, macro: ExposeMacro):
     cmd = actor.invoke_mock_command("expose -B")
     await cmd
 
     assert cmd.status.did_succeed
-    macro.run.assert_called()
+    as_mock(macro.run).assert_called()
 
     assert "expose_boss" not in macro.flat_stages
     assert macro.expose_helper.params.readout_matching is False
 
 
-async def test_command_expose_no_apogee(actor: HALActor, macro):
+async def test_command_expose_no_apogee(actor: MockedActor, macro: ExposeMacro):
     cmd = actor.invoke_mock_command("expose -A")
     await cmd
 
     assert cmd.status.did_succeed
-    macro.run.assert_called()
+    as_mock(macro.run).assert_called()
 
     assert "expose_apogee" not in macro.flat_stages
     assert macro.expose_helper.params.readout_matching is False
 
 
-async def test_command_expose_with_run(actor: HALActor, mock_run):
+async def test_command_expose_with_run(actor: MockedActor, mock_run: None):
     helpers = actor.helpers
 
     expose_macro = helpers.macros["expose"]
@@ -242,11 +248,13 @@ async def test_command_expose_with_run(actor: HALActor, mock_run):
 
 
 @pytest.mark.parametrize("count", ["-c 2", "--count-boss 2", "--count-apogee 2"])
-async def test_command_expose_modify(actor: HALActor, mock_run, mocker, count: str):
+async def test_command_expose_modify(
+    actor: MockedActor, mock_run: None, mocker: MockerFixture, count: str
+):
     started = asyncio.Event()
     release = asyncio.Event()
 
-    async def expose(*args, **kwargs):
+    async def expose(*args: Any, **kwargs: Any):
         started.set()
         await release.wait()
 
@@ -280,9 +288,9 @@ async def test_command_expose_modify(actor: HALActor, mock_run, mocker, count: s
 
 
 async def test_command_expose_bright_design(
-    actor: HALActor,
+    actor: MockedActor,
     mocker: MockerFixture,
-    macro,
+    macro: ExposeMacro,
 ):
     actor.helpers.jaeger.configuration = mocker.MagicMock()
     actor.helpers.jaeger.configuration.design_mode = "bright_time"
@@ -294,9 +302,9 @@ async def test_command_expose_bright_design(
 
 
 async def test_command_expose_macro_is_running(
-    actor: HALActor,
+    actor: MockedActor,
     mocker: MockerFixture,
-    macro,
+    macro: ExposeMacro,
 ):
     auto = actor.helpers.macros["auto_pilot"]
 
@@ -308,9 +316,9 @@ async def test_command_expose_macro_is_running(
 
 
 async def test_command_expose_goto_field_is_running(
-    actor: HALActor,
+    actor: MockedActor,
     mocker: MockerFixture,
-    macro,
+    macro: ExposeMacro,
 ):
     goto = actor.helpers.macros["goto_field"]
 
@@ -325,9 +333,9 @@ async def test_command_expose_goto_field_is_running(
 
 
 async def test_command_expose_goto_field_is_acquiring(
-    actor: HALActor,
+    actor: MockedActor,
     mocker: MockerFixture,
-    macro,
+    macro: ExposeMacro,
 ):
     goto = actor.helpers.macros["goto_field"]
 
@@ -343,9 +351,9 @@ async def test_command_expose_goto_field_is_acquiring(
 
 
 async def test_command_expose_hge_design(
-    actor: HALActor,
+    actor: MockedActor,
     mocker: MockerFixture,
-    macro,
+    macro: ExposeMacro,
 ):
     actor.helpers.jaeger.configuration = mocker.MagicMock()
     actor.helpers.jaeger.configuration.design_mode = "bright_time"
@@ -357,9 +365,9 @@ async def test_command_expose_hge_design(
 
 
 async def test_command_expose_goto_field_does_not_expose(
-    actor: HALActor,
+    actor: MockedActor,
     mocker: MockerFixture,
-    macro,
+    macro: ExposeMacro,
 ):
     goto = actor.helpers.macros["goto_field"]
     mocker.patch.object(goto, "_running", True)
@@ -368,10 +376,12 @@ async def test_command_expose_goto_field_does_not_expose(
     await asyncio.sleep(0.05)
 
     assert cmd.status.did_fail
-    macro.run.assert_not_called()
+    as_mock(macro.run).assert_not_called()
 
 
-async def test_command_expose_goto_field_without_acquire(actor: HALActor, macro):
+async def test_command_expose_goto_field_without_acquire(
+    actor: MockedActor, macro: ExposeMacro
+):
     goto = actor.helpers.macros["goto_field"]
     goto.reset(Command(actor=actor), ["slew"])
     goto._running = True
@@ -383,14 +393,18 @@ async def test_command_expose_goto_field_without_acquire(actor: HALActor, macro)
 
 
 @pytest.mark.parametrize("option", ["--stop", "--modify", "--pause", "--resume"])
-async def test_command_expose_not_running(actor: HALActor, macro, option: str):
+async def test_command_expose_not_running(
+    actor: MockedActor, macro: ExposeMacro, option: str
+):
     cmd = await actor.invoke_mock_command(f"expose {option}")
 
     assert cmd.status.did_fail
     assert cmd.replies.get("error") == "No expose macro currently running."
 
 
-async def test_command_expose_running(actor: HALActor, macro, mocker: MockerFixture):
+async def test_command_expose_running(
+    actor: MockedActor, macro: ExposeMacro, mocker: MockerFixture
+):
     """Tests the options that control a macro that is already running."""
 
     macro.reset(Command(actor=actor))
@@ -416,16 +430,16 @@ async def test_command_expose_running(actor: HALActor, macro, mocker: MockerFixt
     assert cmd.status.did_fail
 
 
-async def test_command_expose_run_fails(actor: HALActor, macro):
-    macro.run.return_value = False
+async def test_command_expose_run_fails(actor: MockedActor, macro: ExposeMacro):
+    as_mock(macro.run).return_value = False
     cmd = await actor.invoke_mock_command("expose")
     assert cmd.status.did_fail
 
 
 @pytest.mark.parametrize("instrument", ["boss", "apogee"])
 async def test_command_expose_enabled_instruments(
-    actor: HALActor,
-    macro,
+    actor: MockedActor,
+    macro: ExposeMacro,
     mocker: MockerFixture,
     instrument: str,
 ):
