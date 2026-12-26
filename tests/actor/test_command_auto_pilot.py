@@ -19,6 +19,7 @@ from clu import Command
 from hal.helpers.jaeger import Configuration
 from hal.macros.auto_pilot import AutoPilotMacro
 from hal.macros.expose import ExposeMacro
+from hal.macros.macro import StageStatus
 
 
 if TYPE_CHECKING:
@@ -70,6 +71,34 @@ def mock_auto_pilot(actor: HALActor, mocker: MockerFixture):
     yield
 
     macro._preload_task = None
+
+
+@pytest.fixture()
+def block_load(actor: HALActor, mock_auto_pilot, mocker: MockerFixture):
+    """Holds the auto-pilot in the ``load`` stage until the event is set."""
+
+    macro = actor.helpers.macros["auto_pilot"]
+    assert isinstance(macro, AutoPilotMacro)
+
+    event = asyncio.Event()
+    original_load = macro.load
+
+    async def load():
+        await event.wait()
+        await original_load()
+
+    mocker.patch.object(macro, "load", load)
+
+    yield event
+
+
+async def _wait_until_loading(actor: HALActor):
+    """Waits until the auto-pilot is in the ``load`` stage."""
+
+    macro = actor.helpers.macros["auto_pilot"]
+    async with asyncio.timeout(5):
+        while macro.stage_status["load"] != StageStatus.ACTIVE:
+            await asyncio.sleep(0.01)
 
 
 async def test_command_auto_pilot(actor: HALActor, mock_auto_pilot):
@@ -126,15 +155,16 @@ async def test_command_auto_pilot_add_hartmann(
 
 async def test_command_auto_pilot_add_hartmann_while_running(
     actor: HALActor,
-    mock_auto_pilot,
+    block_load: asyncio.Event,
     mocker: MockerFixture,
 ):
     mock_goto_reset = mocker.patch.object(actor.helpers.macros["goto_field"], "reset")
 
     cmd = actor.invoke_mock_command("auto-pilot")
 
-    await asyncio.sleep(0.01)
+    await _wait_until_loading(actor)
     await actor.invoke_mock_command("auto-pilot --add-hartmann")
+    block_load.set()
 
     await cmd
     assert cmd.status.did_succeed
@@ -161,16 +191,17 @@ async def test_command_auto_pilot_add_hartmann_while_running(
 
 async def test_command_auto_pilot_add_then_removehartmann_while_running(
     actor: HALActor,
-    mock_auto_pilot,
+    block_load: asyncio.Event,
     mocker: MockerFixture,
 ):
     mock_goto_reset = mocker.patch.object(actor.helpers.macros["goto_field"], "reset")
 
     cmd = actor.invoke_mock_command("auto-pilot")
 
-    await asyncio.sleep(0.5)
+    await _wait_until_loading(actor)
     await actor.invoke_mock_command("auto-pilot --add-hartmann")
     await actor.invoke_mock_command("auto-pilot --remove-hartmann")
+    block_load.set()
 
     await cmd
     assert cmd.status.did_succeed
