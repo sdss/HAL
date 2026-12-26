@@ -544,3 +544,104 @@ async def test_expose_starts_at_current_dither(
 
     exposures = expose.expose_helper.apogee_exps
     assert "".join(exp.dither_position for exp in exposures) == expected
+
+
+async def test_expose_waits_for_guider(observatory, macro, mocker):
+    """The guide loop starts in the background and can take some time."""
+
+    expose = observatory.actor.helpers.macros["expose"]
+    mocker.patch.object(expose, "run", return_value=True)
+    observatory.set_rms(1)
+
+    is_guiding = mocker.patch.object(observatory.actor.helpers.cherno, "is_guiding")
+    is_guiding.side_effect = [False] * 5 + [True] * 10
+
+    await macro.expose()
+    await macro._cancel_preload_task()
+
+    expose.run.assert_called_once()
+
+
+async def test_load_waits_for_configuration(observatory, macro):
+    """Waits for the new configuration instead of using the previous one."""
+
+    jaeger = observatory.actor.helpers.jaeger
+    jaeger.configuration.observed = True
+    observatory.sent.on("jaeger configuration load", lambda: None)
+
+    task = asyncio.create_task(macro.load())
+    while len(observatory.clock.sleeps) < 3:
+        await asyncio.sleep(0)
+    assert not task.done()
+
+    values = observatory.configuration_loaded(200, 2000, 20)
+    observatory.set("jaeger", "configuration_loaded", *values)
+    await task
+
+    message = "Processing configuration 200 (2000)"
+    assert message in observatory.actor.mock_replies
+
+
+async def test_load_configuration_not_received(observatory, macro):
+    observatory.actor.helpers.jaeger.configuration.observed = True
+    observatory.sent.on("jaeger configuration load", lambda: None)
+
+    await macro.load()
+
+    replies = observatory.actor.mock_replies
+    assert "No new configuration was received" in replies
+    assert sum(observatory.clock.sleeps) == pytest.approx(5, abs=0.2)
+
+
+@pytest.fixture
+def exposing(observatory, macro):
+    """The expose macro is running and it is time to preload the next design."""
+
+    expose = observatory.actor.helpers.macros["expose"]
+    expose.reset(observatory.command)
+    expose._running = True
+    expose.expose_helper.etr = 300
+
+    yield expose
+
+    expose._running = False
+
+
+async def test_preload_retries(observatory, macro, exposing, mocker):
+    jaeger = observatory.actor.helpers.jaeger
+    load = mocker.patch.object(jaeger, "load_from_queue", side_effect=[False, True])
+
+    await macro._schedule_preload(300)
+
+    assert load.call_count == 2
+    assert jaeger.configuration.observed
+    assert observatory.clock.sleeps == [1, 10]
+
+
+async def test_preload_retries_max_attempts(observatory, macro, exposing):
+    observatory.sent.fail("jaeger configuration preload")
+    await macro._schedule_preload(300)
+
+    assert len(observatory.sent.to("jaeger")) == 3
+
+
+@pytest.mark.parametrize("reason", ["cancelled", "etr", "finished"])
+async def test_preload_does_not_retry(observatory, macro, exposing, mocker, reason):
+    """Does not retry if the preload may overlap with the load of the next design."""
+
+    def fail(*args, **kwargs):
+        if reason == "cancelled":
+            macro.cancelled = True
+        elif reason == "etr":
+            exposing.expose_helper.etr = 59
+        else:
+            exposing._running = False
+        return False
+
+    jaeger = observatory.actor.helpers.jaeger
+    load = mocker.patch.object(jaeger, "load_from_queue", side_effect=fail)
+
+    await macro._schedule_preload(300)
+
+    assert load.call_count == 1
+    assert jaeger.configuration.observed

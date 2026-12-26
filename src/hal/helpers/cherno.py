@@ -93,15 +93,31 @@ class ChernoHelper(HALHelper):
         else:
             return False
 
+    async def wait_until_guiding(self, max_wait: float) -> bool:
+        """Waits until the guider is active, up to ``max_wait`` seconds."""
+
+        interval = 0.5
+
+        elapsed = 0.0
+        while not self.is_guiding():
+            if elapsed >= max_wait:
+                return False
+            await asyncio.sleep(interval)
+            elapsed += interval
+
+        return True
+
     async def wait_for_rms(self, rms: float, max_wait: float | None = None):
         """Blocks until a given RMS is reached."""
+
+        interval = 0.5
 
         elapsed = 0.0
         while True:
             if self.guiding_at_rms(rms):
                 return True
-            await asyncio.sleep(5)
-            elapsed += 5
+            await asyncio.sleep(interval)
+            elapsed += interval
             if max_wait and elapsed > max_wait:
                 raise TimeoutError()
 

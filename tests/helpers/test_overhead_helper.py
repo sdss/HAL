@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 
 from typing import TYPE_CHECKING
@@ -94,7 +95,7 @@ async def test_overhead_helper_update_database_connect_fails(
     db = mocker.patch.object(overhead, "database")
     type(db).connected = mocker.PropertyMock(return_value=False)
 
-    assert overhead_helper.update_database() is None
+    await overhead_helper.update_database()
 
     command = overhead_helper.macro.command
     assert "Failed connecting to DB" in command.replies[-1].message["text"]
@@ -110,7 +111,7 @@ async def test_overhead_helper_update_database_insert_fails(
         side_effect=RuntimeError,
     )
 
-    assert overhead_helper.update_database() is None
+    await overhead_helper.update_database()
 
     command = overhead_helper.macro.command
     assert "Failed creating overhead record" in command.replies[-1].message["text"]
@@ -146,3 +147,56 @@ async def test_overhead_database_connection_lost(macro: Macro, mocker: MockerFix
     assert (
         "Failed creating overhead record: connection lost" in macro.actor.mock_replies
     )
+
+
+@pytest.mark.parametrize("fails", [True, False])
+async def test_overhead_insert(
+    overhead_helper: OverheadHelper,
+    mocker: MockerFixture,
+    fails: bool,
+):
+    """The connection opened to insert the record is always closed."""
+
+    insert = mocker.patch.object(overhead.Overhead, "insert")
+    insert.return_value.execute.side_effect = RuntimeError if fails else None
+    postgres = mocker.patch.object(overhead, "PostgresqlDatabase")
+
+    async with overhead_helper:
+        pass
+
+    record = insert.call_args.kwargs
+    assert record["macro_id"] == 1
+    assert record["macro"] == "macro_test"
+    assert record["stage"] == "stage1"
+    assert record["success"] is True
+    assert record["configuration_id"] is None
+
+    postgres.connect.assert_called_once_with(overhead.database)
+    postgres.close.assert_called_once_with(overhead.database)
+
+
+async def test_overhead_does_not_block(
+    overhead_helper: OverheadHelper,
+    mocker: MockerFixture,
+):
+    """The event loop runs while the record is being inserted."""
+
+    mocker.stopall()
+    mocker.patch.object(overhead, "database")
+
+    inserted = threading.Event()
+    results: list[bool] = []
+    mocker.patch.object(
+        overhead,
+        "insert_overhead",
+        side_effect=lambda _: results.append(inserted.wait(5)),
+    )
+
+    task = asyncio.create_task(overhead_helper.update_database())
+    await asyncio.sleep(0.05)
+    assert not task.done()
+
+    # This is only reached before the timeout if the loop is not blocked.
+    inserted.set()
+    await task
+    assert results == [True]

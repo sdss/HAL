@@ -651,3 +651,33 @@ async def test_boss_exposure_fails(apo, apo_macro):
 
     with pytest.raises(HALError, match="The camera is exposing"):
         await apo_macro.boss_flat()
+
+
+@pytest.mark.parametrize("halts,wait", [(True, 1), (False, 5)])
+async def test_slew_apo_waits_until_halted(apo, apo_macro, halts, wait):
+    """Slews when the axes have halted, or after the timeout."""
+
+    if halts:
+        state = ["Halted"] * 3
+        apo.sent.on("tcc axis stop", lambda: apo.set("tcc", "axisCmdState", *state))
+
+    now = apo.clock.now
+    slew_times = []
+    apo.sent.on("tcc track", lambda: slew_times.append(apo.clock.now - now))
+
+    assert await _run(apo, apo_macro, ["slew", "fvc"]) is True
+    assert slew_times == [wait]
+
+    # The rotator is only halted once, before the FVC loop.
+    assert apo.sent.to("tcc")[0] == "axis stop"
+    assert apo.sent.to("tcc")[2:] == ["axis stop rot"]
+    assert apo.sent.index("tcc axis stop rot") < apo.sent.index("jaeger fvc loop")
+
+
+async def test_cleanup_lco_does_not_wait(lco):
+    macro = lco.actor.helpers.macros["goto_field"]
+    macro.reset(lco.command, ["guide"])
+    lco.clock.sleeps.clear()
+
+    await macro.cleanup()
+    assert 3 not in lco.clock.sleeps

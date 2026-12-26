@@ -6,6 +6,17 @@
 
 * Require Python 3.12 or newer.
 
+### ✨ Improved
+
+* Reduce the overheads of `goto-field` and `auto-pilot`:
+  * At APO, `goto-field` waits until the axes are halted and clear before slewing, up to `timeouts.axis_stop`, instead of always waiting 5 seconds. The `fvc` stage does not halt the rotator again after `slew`.
+  * At LCO, the cleanup of `goto-field` does not wait 3 seconds before turning off the lamps. `lcolamps` already enforces a delay between switches.
+  * The auto-pilot waits up to `timeouts.guider_start` for the guider to be active before failing.
+  * The auto-pilot continues as soon as the new configuration has been processed, instead of waiting 1 second.
+  * Check if the guider has converged every 0.5 seconds instead of every 5 seconds.
+  * If preloading a design fails, the auto-pilot tries again if there is enough time left in the exposure.
+  * Do not block the actor while inserting the overheads in the database.
+
 ### 🔧 Fixed
 
 * [#64](https://github.com/sdss/hal/pull/64):

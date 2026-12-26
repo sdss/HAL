@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from typing import TYPE_CHECKING
 
 from hal import config
@@ -240,6 +242,34 @@ class TCCHelper(HALHelper):
 
         axes_status = self.actor.models["tcc"]["AxisCmdState"].value
         return all(axis.lower() == status.lower() for axis in axes_status)
+
+    async def wait_until_halted(self, max_wait: float, interval: float = 0.5) -> bool:
+        """Waits until all the axes are halted and clear, up to ``max_wait`` seconds.
+
+        The axes must be halted and clear in two consecutive checks, since the status
+        bits can be updated after the axes are reported as halted. Returns `False` if
+        that did not happen in ``max_wait`` seconds. It does not fail; the caller must
+        still check that it is safe to move the telescope.
+
+        """
+
+        elapsed: float = 0
+        n_halted: int = 0
+
+        while elapsed < max_wait:
+            await asyncio.sleep(interval)
+            elapsed += interval
+
+            try:
+                halted = self.check_axes_status("Halted") and self.axes_are_clear()
+            except (AttributeError, TypeError):
+                halted = False  # The state of some axis is unknown.
+
+            n_halted = n_halted + 1 if halted else 0
+            if n_halted == 2:
+                return True
+
+        return False
 
     async def do_slew(
         self,

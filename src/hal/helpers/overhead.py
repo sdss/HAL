@@ -8,14 +8,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import time
 import warnings
 from dataclasses import dataclass
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import peewee
+from peewee import PostgresqlDatabase
 from sdssdb.peewee.sdss5db.opsdb import Overhead, database
 
 from hal.exceptions import HALWarning
@@ -26,6 +28,23 @@ if TYPE_CHECKING:
 
 
 __all__ = ["OverheadHelper"]
+
+
+def insert_overhead(record: dict[str, Any]):
+    """Inserts a row in the overhead table. Must run in a thread.
+
+    The database connections are local to each thread, so this opens a new one with the
+    current connection parameters. It does not use ``database.connect()``, which in
+    ``sdssdb`` resets the parameters shared with the other threads.
+
+    """
+
+    PostgresqlDatabase.connect(database)
+    try:
+        with database.atomic():
+            Overhead.insert(**record).execute()
+    finally:
+        PostgresqlDatabase.close(database)
 
 
 @dataclass
@@ -73,8 +92,7 @@ class OverheadHelper:
 
         await self.emit_keywords()
 
-        # Cannot run in executor or the database will not be connected.
-        self.update_database()
+        await self.update_database()
 
     async def __aexit__(self, exc_type, exc_value, traceback):
         """Stops the timer and records the overhead."""
@@ -134,7 +152,7 @@ class OverheadHelper:
 
         return (macro_id_last or 0) + 1
 
-    def update_database(self):
+    async def update_database(self):
         """Updates the database with the overhead."""
 
         command = self.macro.command
@@ -144,24 +162,22 @@ class OverheadHelper:
             return
 
         try:
-            with database.atomic():
-                actor = self.macro.actor
-                configuration = actor.helpers.jaeger.configuration
-                cid = configuration.configuration_id if configuration else None
+            configuration = self.macro.actor.helpers.jaeger.configuration
 
-                start_time_dt = self._get_datetime(self.start_time)
-                end_time_dt = self._get_datetime(self.end_time)
+            record = {
+                "configuration_id": (
+                    configuration.configuration_id if configuration else None
+                ),
+                "macro_id": self.macro_id,
+                "macro": self.macro.name,
+                "stage": self.stage,
+                "start_time": self._get_datetime(self.start_time),
+                "end_time": self._get_datetime(self.end_time),
+                "elapsed": self.elapsed,
+                "success": self.success,
+            }
 
-                Overhead.insert(
-                    configuration_id=cid,
-                    macro_id=self.macro_id,
-                    macro=self.macro.name,
-                    stage=self.stage,
-                    start_time=start_time_dt,
-                    end_time=end_time_dt,
-                    elapsed=self.elapsed,
-                    success=self.success,
-                ).execute()
+            await asyncio.to_thread(insert_overhead, record)
 
         except Exception as err:
             command.warning(f"Failed creating overhead record: {err}")

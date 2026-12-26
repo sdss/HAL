@@ -23,6 +23,7 @@ from hal.macros.macro import Macro
 
 
 if TYPE_CHECKING:
+    from hal.helpers.jaeger import Configuration
     from hal.macros.macro import StageType
 
 
@@ -173,6 +174,8 @@ class AutoPilotMacro(Macro):
                 await self.load()
                 return
 
+            await self._wait_new_configuration(configuration)
+
         elif configuration and not configuration.observed:
             self._auto_pilot_message("Found unobserved configuration")
 
@@ -181,8 +184,7 @@ class AutoPilotMacro(Macro):
             if not await self.helpers.jaeger.load_from_queue(self.command):
                 raise MacroError("Failed loading design")
 
-        # Make sure everything all keywords have been emitted and database queries run.
-        await asyncio.sleep(1)
+            await self._wait_new_configuration(configuration)
 
         if not self.helpers.jaeger.configuration:
             raise MacroError("Failed loading design. No active configuration.")
@@ -247,7 +249,9 @@ class AutoPilotMacro(Macro):
         self._check_readout()
 
         # Make sure guiding is good enough to start exposing.
-        if not self.helpers.cherno.is_guiding():
+        # The guide loop starts in the background so it may not be active yet.
+        guider_timeout = config["timeouts"]["guider_start"]
+        if not await self.helpers.cherno.wait_until_guiding(guider_timeout):
             raise MacroError("Guider is not running. Cannot expose.")
 
         min_rms = self.config["min_rms"]
@@ -322,6 +326,21 @@ class AutoPilotMacro(Macro):
         if self.cancelled or self.failed:
             await self._cancel_preload_task()
 
+    async def _wait_new_configuration(self, previous: Configuration | None):
+        """Waits until the configuration that was just loaded has been processed."""
+
+        max_wait = config["timeouts"]["configuration_loaded"]
+        interval = 0.1
+
+        elapsed = 0.0
+        while self.helpers.jaeger.configuration is previous:
+            if elapsed >= max_wait:
+                self._auto_pilot_message("No new configuration was received", "w")
+                return
+
+            await asyncio.sleep(interval)
+            elapsed += interval
+
     def _check_readout(self):
         """Fails if a BOSS readout has failed since the auto-pilot started."""
 
@@ -353,18 +372,35 @@ class AutoPilotMacro(Macro):
             return
 
         self._auto_pilot_message("Preloading design from the queue")
-        await self._preload_design(now=True)
+        preloaded = await self._preload_design(now=True)
 
         # At this point we consider this configuration has been observed.
         if self.helpers.jaeger.configuration:
             self.helpers.jaeger.configuration.mark_observed()
 
+        # If the preload failed try again, but only if there is time to finish before
+        # the exposure ends. After that the next design is loaded from the queue.
+        attempt = 1
+        while not preloaded and attempt < self.config["preload_max_attempts"]:
+            await asyncio.sleep(self.config["preload_retry_delay"])
+
+            if self.is_cancelling() or self.cancelled or self.failed:
+                return
+
+            etr = expose_macro.expose_helper.etr
+            if not expose_macro.running or etr < self.config["preload_retry_min_etr"]:
+                return
+
+            attempt += 1
+            self._auto_pilot_message(f"Preload failed. Trying again ({attempt})", "w")
+            preloaded = await self._preload_design(now=True)
+
     async def _preload_design(
         self,
         now: bool = False,
         ahead_time: float | None = None,
-    ):
-        """Preloads a design.
+    ) -> bool:
+        """Preloads a design. Returns `False` if it failed.
 
         If ``now=True`` or the spectrographs are idle, the design is preloaded
         immediately, otherwise waits until ``ahead_time`` seconds remain in the
@@ -396,7 +432,7 @@ class AutoPilotMacro(Macro):
         extra_epoch_delay = self.system_state.exposure_time_remaining + boss_readout
         self._auto_pilot_message(f"Preloading with delay {extra_epoch_delay:.1f} s")
 
-        await self.helpers.jaeger.load_from_queue(
+        return await self.helpers.jaeger.load_from_queue(
             self.command,
             preload=True,
             extra_epoch_delay=extra_epoch_delay,

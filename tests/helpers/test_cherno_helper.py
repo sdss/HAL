@@ -60,12 +60,23 @@ async def test_wait_for_rms(apo, cherno, mocker):
     mocker.patch.object(cherno, "guiding_at_rms", side_effect=[False, False, True])
 
     assert await cherno.wait_for_rms(1)
-    assert apo.clock.sleeps == [5, 5]
+    assert apo.clock.sleeps == [0.5, 0.5]
 
 
 async def test_wait_for_rms_timeout(apo, cherno):
     with pytest.raises(TimeoutError):
         await cherno.wait_for_rms(1, max_wait=20)
+    assert sum(apo.clock.sleeps) == pytest.approx(20, abs=1)
+
+
+async def test_wait_until_guiding(apo, cherno, mocker):
+    assert await cherno.wait_until_guiding(10) is False
+    assert sum(apo.clock.sleeps) == 10
+
+    apo.clock.sleeps.clear()
+    mocker.patch.object(cherno, "is_guiding", side_effect=[False, False, True])
+    assert await cherno.wait_until_guiding(10) is True
+    assert apo.clock.sleeps == [0.5, 0.5]
 
 
 async def test_acquire_blocks(apo, cherno):

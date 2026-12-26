@@ -225,3 +225,35 @@ async def test_axis_init_fails(apo, tcc):
     apo.sent.fail("tcc axis status")
     with pytest.raises(HALError, match="Is the TCC connected"):
         await tcc.axis_init(apo.command)
+
+
+HALTED = ("Halted", "Halted", "Halted")
+
+
+async def test_wait_until_halted(apo, tcc):
+    apo.set("tcc", "axisCmdState", *HALTED)
+
+    assert await tcc.wait_until_halted(5) is True
+    assert apo.clock.sleeps == [0.5, 0.5]
+    assert apo.sent == []
+
+
+@pytest.mark.parametrize(
+    "state",
+    [("Halted", "Halting", "Halted"), ("Tracking",) * 3, (None, None, None)],
+)
+async def test_wait_until_halted_times_out(apo, tcc, state):
+    apo.set("tcc", "axisCmdState", *state)
+
+    assert await tcc.wait_until_halted(5) is False
+    assert sum(apo.clock.sleeps) == 5
+
+
+async def test_wait_until_halted_bad_bits(apo, tcc, mocker):
+    """A bad bit that shows after the axes are halted restarts the count."""
+
+    apo.set("tcc", "axisCmdState", *HALTED)
+    mocker.patch.object(tcc, "axes_are_clear", side_effect=[True, False, True, True])
+
+    assert await tcc.wait_until_halted(5) is True
+    assert len(apo.clock.sleeps) == 4

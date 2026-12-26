@@ -46,6 +46,13 @@ def mock_send_command(mocker: MockerFixture):
 def mock_overhead_table(mocker: MockerFixture):
     mocker.patch.object(overhead, "Overhead", autospec=True)
     mocker.patch.object(overhead, "database")
+    mocker.patch.object(overhead, "PostgresqlDatabase")
+
+    # Do not use a thread, since the simulated clock does not wait for it.
+    async def to_thread(func, *args):
+        return func(*args)
+
+    mocker.patch("asyncio.to_thread", side_effect=to_thread)
     mocker.patch.object(overhead.OverheadHelper, "get_next_macro_id", return_value=1)
 
 

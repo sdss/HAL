@@ -166,12 +166,8 @@ class _GotoFieldBaseMacro(Macro):
     async def fvc(self):
         """Run the FVC loop."""
 
-        if "slew" in self.flat_stages and self.observatory == "APO":
-            assert self.helpers.tcc
-
-            self.command.info("Halting the rotator.")
-            await self.helpers.tcc.axis_stop(self.command, axis="rot")
-
+        # At APO the rotator must be halted. The slew stage has already done that, and
+        # jaeger checks it before starting the loop.
         self.command.info("Running FVC loop.")
         fvc_command = await self.send_command(
             "jaeger",
@@ -362,9 +358,6 @@ class _GotoFieldBaseMacro(Macro):
     async def cleanup(self):
         """Turns off all lamps."""
 
-        if self.observatory == "LCO":
-            await asyncio.sleep(3)
-
         # If enough stages have run, mark this configuration as goto_complete.
         self._mark_design_as_goto_complete()
 
@@ -461,9 +454,10 @@ class GotoFieldAPOMacro(_GotoFieldBaseMacro):
 
         assert self.helpers.tcc
 
-        # Wait five seconds to give time for the axis stop we issued in Prepare to
-        # take effect.
-        await asyncio.sleep(5)
+        # Give time for the axis stop we issued in Prepare to take effect. If the axes
+        # do not halt (for example if Prepare did not stop them) continue after the
+        # timeout. Below we check that the axes are clear.
+        await self.helpers.tcc.wait_until_halted(config["timeouts"]["axis_stop"])
 
         ra, dec, pa = self._get_pointing()
 
