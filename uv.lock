@@ -1945,7 +1945,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.22.1" },
     { name = "peewee", specifier = ">=3.17.0" },
     { name = "sdss-clu", specifier = ">=2.2.7" },
-    { name = "sdssdb", specifier = ">=0.8.3" },
+    { name = "sdssdb", specifier = ">=1.1.3" },
     { name = "sdsstools", specifier = ">=1.0.0" },
 ]
 
@@ -1973,7 +1973,7 @@ dev = [
 
 [[package]]
 name = "sdssdb"
-version = "1.1.2"
+version = "1.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
@@ -1985,9 +1985,9 @@ dependencies = [
     { name = "six" },
     { name = "sqlalchemy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/6a/ca/e450aed010113689ca443e42dde2494de4b6047e4d1e07fff6f4f3885b73/sdssdb-1.1.2.tar.gz", hash = "sha256:64d66c101d36a4ee06f9d9163684f719e48cbbea3844edddb3320eb6426230d4", size = 180382, upload-time = "2026-07-28T20:50:56.054Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/57/74/c81ba0c492527c860ffff946660801b7b928ca9aa8697d5e808bfba4e328/sdssdb-1.2.0.tar.gz", hash = "sha256:a1211f199190459c2a351c56d81aa528f1de220c6d607aa8d0c6ae04559eb440", size = 222641, upload-time = "2026-12-23T20:44:17.635Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b6/d5/79d2d15a5e975bef9ccc68de99c243f8a2b5300d12129363fb3f9a1d3754/sdssdb-1.1.2-py3-none-any.whl", hash = "sha256:a9d70b3f24dcd85162ff58f3b9f33d5f0c3af7bce26cb0b585dbf736b9797006", size = 210130, upload-time = "2026-07-28T20:50:54.679Z" },
+    { url = "https://files.pythonhosted.org/packages/55/91/d35825a6a92bd5fab846bacc49359b8fa57ebca8ebc2eb12e62c15e7931c/sdssdb-1.2.0-py3-none-any.whl", hash = "sha256:1783742314177faad2697a53e7c80032623f395b8a7c8dcb8bd868588b032324", size = 257716, upload-time = "2026-12-23T20:44:16.406Z" },
 ]
 
 [[package]]

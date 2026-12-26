@@ -82,6 +82,7 @@
   * Report when a task that a macro runs in the background fails, for example turning off the lamps or closing the APOGEE shutter.
   * Fix the messages when slewing with a fixed rotator angle or position, when turning on or off a single lamp, and some typos.
   * Remove the `guider_time` option of the auto-pilot, which was not used.
+* Require `sdssdb` 1.1.3 or newer. With previous versions the macros could fail when connecting to the database as the admin user.
 
 ### ⚙️ Engineering
 
