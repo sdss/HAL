@@ -36,6 +36,7 @@ Keep changes small, correct, and consistent with the existing architecture. Pref
 - Add or update tests for any bug fix or feature change that affects runtime behaviour. Tests must not require Tron, a database, or any hardware.
 - New and changed code should aim for full test coverage. This is not a blocking requirement, but uncovered lines in a change should be the exception, and the overall coverage should not decrease.
 - Keep tests fast and independent of each other. Mock long waits.
+- Annotate the parameters of the tests, fixtures, and helper functions in `tests/`, including the fixtures that they use, so that `ty` can check them. This is less critical than annotating the code in `src/`: do not complicate a test to satisfy the type checker, use `Any` or `# ty: ignore[<rule>]` with a comment instead. `tests/simulation.py` has the types of the simulated observatories and `MockedActor`, the type to use for the `actor` fixture.
 - Match the surrounding style and naming conventions of the file being edited.
 - New Python files start with the same header as the existing files, followed by `from __future__ import annotations`.
 - `hal` requires Python 3.12 or newer, and is tested up to Python 3.15.

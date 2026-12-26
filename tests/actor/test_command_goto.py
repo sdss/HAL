@@ -8,7 +8,13 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
+
+
+if TYPE_CHECKING:
+    from ..simulation import SimulatedAPO, SimulatedLCO
 
 
 @pytest.mark.parametrize(
@@ -20,7 +26,7 @@ import pytest
         ("gotoInstrumentChange", 121, 90, 0),
     ],
 )
-async def test_goto(apo, command, az, alt, rot):
+async def test_goto(apo: SimulatedAPO, command: str, az: int, alt: int, rot: int):
     cmd = await apo.actor.invoke_mock_command(command)
 
     assert cmd.status.did_succeed
@@ -29,7 +35,7 @@ async def test_goto(apo, command, az, alt, rot):
     assert f"/rotangle={rot:f}" in apo.sent[0]
 
 
-async def test_goto_fails(apo):
+async def test_goto_fails(apo: SimulatedAPO):
     apo.set("tcc", "azStat", 0.0, 0.0, 0.0, 1)
 
     cmd = await apo.actor.invoke_mock_command("gotoStow")
@@ -39,7 +45,7 @@ async def test_goto_fails(apo):
     assert apo.sent == []
 
 
-async def test_goto_lco(lco):
+async def test_goto_lco(lco: SimulatedLCO):
     cmd = await lco.actor.invoke_mock_command("gotoStow")
 
     assert cmd.status.did_fail

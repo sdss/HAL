@@ -10,19 +10,28 @@ from __future__ import annotations
 
 import asyncio
 
+from typing import TYPE_CHECKING
+
 import pytest
 from pytest_mock import MockerFixture
 
-from hal.actor.actor import HALActor
 from hal.exceptions import MacroError
 from hal.macros.goto_field import GotoFieldAPOMacro
+
+
+if TYPE_CHECKING:
+    from hal.actor import HALCommandType
+
+    from ..simulation import MockedActor
 
 
 pytestmark = [pytest.mark.asyncio]
 
 
 @pytest.fixture()
-async def goto_field_macro(actor, command, mocker):
+async def goto_field_macro(
+    actor: MockedActor, command: HALCommandType, mocker: MockerFixture
+):
     macro = actor.helpers.macros["goto_field"]
     macro.reset(command=command)
 
@@ -50,7 +59,9 @@ async def goto_field_macro(actor, command, mocker):
     yield macro
 
 
-async def test_goto_field_fails_tcc(goto_field_macro, mocker: MockerFixture):
+async def test_goto_field_fails_tcc(
+    actor: MockedActor, goto_field_macro: GotoFieldAPOMacro, mocker: MockerFixture
+):
     mocker.patch.object(goto_field_macro, "_all_lamps_off", return_value=True)
 
     # This causes the slew stage to fail immediately since the first thing it does
@@ -64,7 +75,7 @@ async def test_goto_field_fails_tcc(goto_field_macro, mocker: MockerFixture):
     assert not command.status.is_done
     assert not goto_field_macro.running
 
-    reply_codes = [reply.flag for reply in command.actor.mock_replies]
+    reply_codes = [reply.flag for reply in actor.mock_replies]
     assert "e" in reply_codes
 
     # Concurrent stages duration
@@ -77,7 +88,7 @@ async def test_goto_field_fails_tcc(goto_field_macro, mocker: MockerFixture):
 
 
 async def test_goto_field_auto_hartmann(
-    actor: HALActor,
+    actor: MockedActor,
     goto_field_macro: GotoFieldAPOMacro,
     mocker: MockerFixture,
 ):
@@ -106,7 +117,7 @@ async def test_goto_field_auto_hartmann(
 
 
 async def test_goto_field_guider_time(
-    actor: HALActor,
+    actor: MockedActor,
     goto_field_macro: GotoFieldAPOMacro,
     mocker: MockerFixture,
 ):

@@ -10,9 +10,26 @@ from __future__ import annotations
 
 import asyncio
 
+from typing import TYPE_CHECKING
+
 import pytest
 
 from clu import Command, CommandStatus
+
+from ..simulation import as_mock
+
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from typing import Any
+
+    from pytest_mock import MockerFixture
+
+    from hal.actor import HALCommandType
+    from hal.helpers.scripts import Scripts
+
+    from ..simulation import SimulatedAPO, SimulatedObservatory
 
 
 def _done(status: CommandStatus = CommandStatus.DONE):
@@ -25,7 +42,7 @@ def _done(status: CommandStatus = CommandStatus.DONE):
 
 
 @pytest.fixture
-def scripts(apo, tmp_path):
+def scripts(apo: SimulatedAPO, tmp_path: Path):
     scripts = apo.actor.helpers.scripts
     scripts.path = tmp_path
 
@@ -36,13 +53,13 @@ def scripts(apo, tmp_path):
 
 
 @pytest.fixture
-def mock_command(apo, mocker):
+def mock_command(apo: SimulatedAPO, mocker: MockerFixture):
     send_command = mocker.AsyncMock(return_value=_done())
     mocker.patch.object(apo.command, "send_command", new=send_command)
     yield apo.command
 
 
-async def test_installed_scripts(observatory):
+async def test_installed_scripts(observatory: SimulatedObservatory):
     """All the scripts must have an actor and a command in each step."""
 
     scripts = observatory.actor.helpers.scripts
@@ -59,7 +76,7 @@ async def test_installed_scripts(observatory):
             assert timeout is None or timeout > 0
 
 
-async def test_get_steps(scripts):
+async def test_get_steps(scripts: Scripts):
     assert scripts.get_steps("good") == [
         ("mcp", "ff.on", 10.0),
         ("apogee", "status", None),
@@ -69,7 +86,7 @@ async def test_get_steps(scripts):
         scripts.get_steps("bad")
 
 
-async def test_get_steps_blank_lines(scripts):
+async def test_get_steps_blank_lines(scripts: Scripts):
     (scripts.path / "blank.inp").write_text("\nmcp ff.on\n\n  \t\nmcp ff.off\n\n")
     assert scripts.get_steps("blank") == [
         ("mcp", "ff.on", None),
@@ -77,10 +94,15 @@ async def test_get_steps_blank_lines(scripts):
     ]
 
 
-async def test_run(scripts, apo, mock_command, mocker):
+async def test_run(
+    scripts: Scripts,
+    apo: SimulatedAPO,
+    mock_command: HALCommandType,
+    mocker: MockerFixture,
+):
     assert await scripts.run("good", mock_command) is True
 
-    assert mock_command.send_command.call_args_list == [
+    assert as_mock(mock_command.send_command).call_args_list == [
         mocker.call("mcp", "ff.on"),
         mocker.call("apogee", "status"),
     ]
@@ -91,7 +113,9 @@ async def test_run(scripts, apo, mock_command, mocker):
     ]
 
 
-async def test_run_without_command(scripts, apo, mocker):
+async def test_run_without_command(
+    scripts: Scripts, apo: SimulatedAPO, mocker: MockerFixture
+):
     send_command = mocker.patch.object(
         apo.actor,
         "send_command",
@@ -102,35 +126,41 @@ async def test_run_without_command(scripts, apo, mocker):
     assert send_command.call_count == 2
 
 
-async def test_run_sleep(scripts, apo, mock_command):
+async def test_run_sleep(
+    scripts: Scripts, apo: SimulatedAPO, mock_command: HALCommandType
+):
     assert await scripts.run("sleep", mock_command) is True
     assert 5 in apo.clock.sleeps
 
 
-async def test_run_timeout(scripts, apo, mock_command):
-    mock_command.send_command.side_effect = TimeoutError
+async def test_run_timeout(
+    scripts: Scripts, apo: SimulatedAPO, mock_command: HALCommandType
+):
+    as_mock(mock_command.send_command).side_effect = TimeoutError
 
     assert await scripts.run("good", mock_command) is False
     assert scripts.running == {}
-    assert mock_command.send_command.call_count == 1
+    assert as_mock(mock_command.send_command).call_count == 1
 
 
-async def test_run_error(scripts, mock_command):
-    mock_command.send_command.side_effect = RuntimeError("bad")
+async def test_run_error(scripts: Scripts, mock_command: HALCommandType):
+    as_mock(mock_command.send_command).side_effect = RuntimeError("bad")
 
     with pytest.raises(RuntimeError, match="bad"):
         await scripts.run("good", mock_command)
     assert scripts.running == {}
 
 
-async def test_cancel(scripts, apo, mock_command):
+async def test_cancel(
+    scripts: Scripts, apo: SimulatedAPO, mock_command: HALCommandType
+):
     never = asyncio.Event()
 
     # Accept the arguments of send_command.
-    async def wait(*_):
+    async def wait(*_: Any):
         await never.wait()
 
-    mock_command.send_command.side_effect = wait
+    as_mock(mock_command.send_command).side_effect = wait
 
     task = asyncio.create_task(scripts.run("good", mock_command))
     await apo.clock.settle()
@@ -150,14 +180,16 @@ async def test_cancel(scripts, apo, mock_command):
         await scripts.cancel("good")
 
 
-async def test_run_step_fails(scripts, apo, mock_command):
+async def test_run_step_fails(
+    scripts: Scripts, apo: SimulatedAPO, mock_command: HALCommandType
+):
     """The script continues, but it is reported as failed."""
 
     failed = _done(CommandStatus.FAILED)
-    mock_command.send_command.side_effect = [failed, _done()]
+    as_mock(mock_command.send_command).side_effect = [failed, _done()]
 
     assert await scripts.run("good", mock_command) is False
-    assert mock_command.send_command.call_count == 2
+    assert as_mock(mock_command.send_command).call_count == 2
     assert scripts.running == {}
 
     errors = apo.messages("error")
@@ -166,7 +198,9 @@ async def test_run_step_fails(scripts, apo, mock_command):
     assert "1 of 2 steps failed (1)." in errors[1]
 
 
-async def test_run_step_fails_without_command(scripts, apo, mocker):
+async def test_run_step_fails_without_command(
+    scripts: Scripts, apo: SimulatedAPO, mocker: MockerFixture
+):
     send_command = mocker.AsyncMock(return_value=_done(CommandStatus.FAILED))
     mocker.patch.object(apo.actor, "send_command", new=send_command)
 

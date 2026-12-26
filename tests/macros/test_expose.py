@@ -10,11 +10,21 @@ from __future__ import annotations
 
 import asyncio
 
+from typing import TYPE_CHECKING
+
 import pytest
+
+from hal.macros.expose import ExposeMacro
+
+
+if TYPE_CHECKING:
+    from typing import Any
+
+    from ..simulation import SimulatedAPO, SimulatedLCO, SimulatedObservatory
 
 
 @pytest.fixture
-def macro(observatory):
+def macro(observatory: SimulatedObservatory):
     macro = observatory.actor.helpers.macros["expose"]
     macro.reset(observatory.command, count_boss=1, count_apogee=1)
 
@@ -22,14 +32,14 @@ def macro(observatory):
 
 
 @pytest.fixture
-def apo_macro(apo):
+def apo_macro(apo: SimulatedAPO):
     macro = apo.actor.helpers.macros["expose"]
     macro.reset(apo.command, count_boss=1, count_apogee=1)
 
     yield macro
 
 
-async def test_expose(observatory, macro):
+async def test_expose(observatory: SimulatedObservatory, macro: ExposeMacro):
     macro.reset(
         observatory.command,
         count_boss=2,
@@ -55,7 +65,7 @@ async def test_expose(observatory, macro):
         assert not any("apogee shutter" in cmd for cmd in sent)
     assert len(exposures) == 2
 
-    assert observatory.actor.helpers.jaeger.configuration.goto_complete
+    assert observatory.configuration.goto_complete
     assert macro.expose_helper._monitor_task is None
 
 
@@ -74,7 +84,14 @@ async def test_expose(observatory, macro):
         ("mcp", "neLampCommandedOn", [True], "Some lamps are on"),
     ],
 )
-async def test_prepare_fails(apo, apo_macro, model, key, value, message):
+async def test_prepare_fails(
+    apo: SimulatedAPO,
+    apo_macro: ExposeMacro,
+    model: str,
+    key: str,
+    value: list[Any],
+    message: str,
+):
     apo.set(model, key, *value)
     await apo.clock.settle()
 
@@ -84,14 +101,16 @@ async def test_prepare_fails(apo, apo_macro, model, key, value, message):
     assert not any("expose time" in cmd or "itime" in cmd for cmd in apo.sent)
 
 
-async def test_prepare_fbi_leds_on(observatory, macro):
+async def test_prepare_fbi_leds_on(
+    observatory: SimulatedObservatory, macro: ExposeMacro
+):
     observatory.sent.reply("jaeger ieb status", fbi_led=[0.0, 5.0])
 
     assert await macro.run() is False
     assert "FBI LEDs are not off." in observatory.messages("error")[0]
 
 
-async def test_prepare_fbi_leds_unknown(apo, apo_macro):
+async def test_prepare_fbi_leds_unknown(apo: SimulatedAPO, apo_macro: ExposeMacro):
     apo.sent.fail("jaeger ieb status")
 
     assert await apo_macro.run() is True
@@ -99,7 +118,7 @@ async def test_prepare_fbi_leds_unknown(apo, apo_macro):
 
 
 @pytest.mark.parametrize("stage", ["expose_boss", "expose_apogee"])
-async def test_single_instrument(apo, apo_macro, stage):
+async def test_single_instrument(apo: SimulatedAPO, apo_macro: ExposeMacro, stage: str):
     apo_macro.reset(
         apo.command,
         [stage],
@@ -114,7 +133,7 @@ async def test_single_instrument(apo, apo_macro, stage):
     assert bool(apo.sent.to("apogee")) is (stage == "expose_apogee")
 
 
-async def test_shutter_reported_closed(apo, apo_macro):
+async def test_shutter_reported_closed(apo: SimulatedAPO, apo_macro: ExposeMacro):
     """The cleanup commands the shutter even if it is reported as closed."""
 
     apo.set("apogee", "shutterLimitSwitch", False, True)
@@ -124,7 +143,7 @@ async def test_shutter_reported_closed(apo, apo_macro):
     assert apo.sent[-1] == "apogee shutter close"
 
 
-async def test_boss_reading_lco(lco):
+async def test_boss_reading_lco(lco: SimulatedLCO):
     """The macro fails before doing anything if BOSS is still reading."""
 
     macro = lco.actor.helpers.macros["expose"]
@@ -137,7 +156,7 @@ async def test_boss_reading_lco(lco):
     assert "BOSS is reading." in lco.actor.mock_replies
 
 
-async def test_exposure_fails(apo, apo_macro):
+async def test_exposure_fails(apo: SimulatedAPO, apo_macro: ExposeMacro):
     apo.sent.fail("boss exposure")
 
     assert await apo_macro.run() is False
@@ -145,7 +164,7 @@ async def test_exposure_fails(apo, apo_macro):
 
 
 @pytest.mark.parametrize("state", ["INTEGRATING", "IDLE"])
-async def test_cleanup_messages(apo, apo_macro, state):
+async def test_cleanup_messages(apo: SimulatedAPO, apo_macro: ExposeMacro, state: str):
     apo.set("apogee", "exposureState", "Exposing", "science", 1, "file")
     apo.set("boss", "exposureState", state, 10.0, 5.0)
 
@@ -165,7 +184,7 @@ async def test_cleanup_messages(apo, apo_macro, state):
     assert apo.sent == ["apogee shutter close"]
 
 
-async def test_cancel_while_exposing(apo, apo_macro):
+async def test_cancel_while_exposing(apo: SimulatedAPO, apo_macro: ExposeMacro):
     """Cancelling does not close the shutter until the APOGEE exposure is done."""
 
     def exposing():
@@ -194,8 +213,9 @@ async def test_cancel_while_exposing(apo, apo_macro):
     assert apo.sent.count("apogee shutter close") == 1
 
 
-async def test_cleanup_reading_lco(lco):
+async def test_cleanup_reading_lco(lco: SimulatedLCO):
     macro = lco.actor.helpers.macros["expose"]
+    assert isinstance(macro, ExposeMacro)
     macro.reset(lco.command)
     lco.set("yao", "sp2_status_names", "READING")
 
@@ -203,7 +223,7 @@ async def test_cleanup_reading_lco(lco):
     assert "BOSS is reading." in lco.actor.mock_replies
 
 
-async def test_pause_and_resume(apo, apo_macro):
+async def test_pause_and_resume(apo: SimulatedAPO, apo_macro: ExposeMacro):
     """The next exposure does not start until the macro is resumed."""
 
     apo_macro.reset(apo.command, count_boss=2, count_apogee=1)
@@ -231,7 +251,7 @@ async def test_pause_and_resume(apo, apo_macro):
     assert len([cmd for cmd in apo.sent if "itime" in cmd]) == 2
 
 
-async def test_add_exposure_while_paused(apo, apo_macro):
+async def test_add_exposure_while_paused(apo: SimulatedAPO, apo_macro: ExposeMacro):
     """The readout of the last exposure is awaited if an exposure is added."""
 
     exposure = apo.sent.block("boss exposure science")
@@ -259,16 +279,17 @@ async def test_add_exposure_while_paused(apo, apo_macro):
     assert len([cmd for cmd in apo.sent if "itime" in cmd]) == 2
 
 
-async def test_configuration_is_observed(apo, apo_macro):
+async def test_configuration_is_observed(apo: SimulatedAPO, apo_macro: ExposeMacro):
     assert await apo_macro.run() is True
-    assert apo.actor.helpers.jaeger.configuration.observed
+    assert apo.configuration.observed
 
 
-async def test_new_configuration_is_not_observed(apo, apo_macro):
+async def test_new_configuration_is_not_observed(
+    apo: SimulatedAPO, apo_macro: ExposeMacro
+):
     """Marks the configuration that was exposed and not one loaded afterwards."""
 
-    jaeger = apo.actor.helpers.jaeger
-    exposed = jaeger.configuration
+    exposed = apo.configuration
 
     def load():
         values = apo.configuration_loaded(200, 2000, 20)
@@ -278,12 +299,14 @@ async def test_new_configuration_is_not_observed(apo, apo_macro):
 
     assert await apo_macro.run() is True
     assert exposed.observed
-    assert jaeger.configuration.design_id == 2000
-    assert not jaeger.configuration.observed
+    assert apo.configuration.design_id == 2000
+    assert not apo.configuration.observed
 
 
 @pytest.mark.parametrize("when", ["before_cleanup", "after_macro", "new_design"])
-async def test_last_readout_fails(observatory, macro, when):
+async def test_last_readout_fails(
+    observatory: SimulatedObservatory, macro: ExposeMacro, when: str
+):
     """The design is not observed if the last readout fails, also after the macro."""
 
     is_apo = observatory.actor.observatory == "APO"
@@ -292,8 +315,7 @@ async def test_last_readout_fails(observatory, macro, when):
     if when != "before_cleanup":
         event = observatory.sent.block(readout)
 
-    jaeger = observatory.actor.helpers.jaeger
-    exposed = jaeger.configuration
+    exposed = observatory.configuration
 
     macro.reset(observatory.command, count_boss=1, count_apogee=1)
     assert await macro.run() is True
@@ -304,7 +326,7 @@ async def test_last_readout_fails(observatory, macro, when):
             values = observatory.configuration_loaded(200, 2000, 20)
             observatory.set("jaeger", "configuration_loaded", *values)
             await observatory.clock.settle()
-            jaeger.configuration.observed = True
+            observatory.configuration.observed = True
         event.set()
 
     for _ in range(20):
@@ -316,17 +338,17 @@ async def test_last_readout_fails(observatory, macro, when):
 
     # The current design is not affected if it is a different one.
     if when == "new_design":
-        assert jaeger.configuration.observed
+        assert observatory.configuration.observed
 
     # Something else tries to mark it as observed.
     exposed.mark_observed()
     assert not exposed.observed
 
 
-async def test_readout_failure_is_cleared(apo, apo_macro):
+async def test_readout_failure_is_cleared(apo: SimulatedAPO, apo_macro: ExposeMacro):
     """The design is observed if it is exposed again."""
 
-    configuration = apo.actor.helpers.jaeger.configuration
+    configuration = apo.configuration
     configuration.mark_readout_failed()
 
     assert await apo_macro.run() is True
@@ -334,7 +356,9 @@ async def test_readout_failure_is_cleared(apo, apo_macro):
 
 
 @pytest.mark.parametrize("reason", ["fails", "cancelled", "no_exposures"])
-async def test_configuration_is_not_observed(apo, apo_macro, reason):
+async def test_configuration_is_not_observed(
+    apo: SimulatedAPO, apo_macro: ExposeMacro, reason: str
+):
     if reason == "fails":
         apo.sent.fail("boss exposure science")
         assert await apo_macro.run() is False
@@ -350,10 +374,10 @@ async def test_configuration_is_not_observed(apo, apo_macro, reason):
         await task
         assert apo_macro.cancelled
 
-    assert not apo.actor.helpers.jaeger.configuration.observed
+    assert not apo.configuration.observed
 
 
-async def test_etr(apo, apo_macro):
+async def test_etr(apo: SimulatedAPO, apo_macro: ExposeMacro):
     """The remaining time decreases as the exposures progress."""
 
     helper = apo_macro.expose_helper
@@ -378,7 +402,7 @@ async def test_etr(apo, apo_macro):
     assert helper.etr == 0
 
 
-async def test_helper_without_dithering(apo, apo_macro):
+async def test_helper_without_dithering(apo: SimulatedAPO, apo_macro: ExposeMacro):
     apo_macro.reset(
         apo.command,
         count_boss=2,
@@ -392,7 +416,9 @@ async def test_helper_without_dithering(apo, apo_macro):
 
 
 @pytest.mark.parametrize("pairs,expected", [(True, 4), (False, 3)])
-async def test_helper_reduce_below_current(apo, apo_macro, pairs, expected):
+async def test_helper_reduce_below_current(
+    apo: SimulatedAPO, apo_macro: ExposeMacro, pairs: bool, expected: int
+):
     """Exposures that have already started, and their pairs, are preserved."""
 
     apo_macro.reset(apo.command, count_boss=5, count_apogee=5, pairs=pairs)
@@ -415,12 +441,16 @@ async def test_helper_reduce_below_current(apo, apo_macro, pairs, expected):
         {"count_apogee": 0},
     ],
 )
-async def test_helper_no_apogee_exposures(apo, apo_macro, opts):
+async def test_helper_no_apogee_exposures(
+    apo: SimulatedAPO, apo_macro: ExposeMacro, opts: dict[str, Any]
+):
     apo_macro.reset(apo.command, **opts)
     assert apo_macro.expose_helper.apogee_exps == []
 
 
-async def test_helper_keeps_dither_while_running(apo, apo_macro):
+async def test_helper_keeps_dither_while_running(
+    apo: SimulatedAPO, apo_macro: ExposeMacro
+):
     helper = apo_macro.expose_helper
     next(helper.yield_apogee())
     assert helper.running

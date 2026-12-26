@@ -86,6 +86,7 @@
 
 ### ⚙️ Engineering
 
+* [#77](https://github.com/sdss/hal/pull/77): Annotate the parameters of the tests so that they are type checked.
 * Add `AGENTS.md`.
 * Require `ruff>=0.17.0` and `ty>=1.5.0`, and fix the errors reported by the new versions.
 * Remove unused dependencies `six`, `typing-extensions`, `coverage`, and `rstcheck`, and add `click`, which is imported directly.

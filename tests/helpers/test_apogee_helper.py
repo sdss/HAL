@@ -8,14 +8,22 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 
 from hal.exceptions import HALError
 from hal.helpers.apogee import APOGEEGang
 
 
+if TYPE_CHECKING:
+    from hal.helpers.apogee import APOGEEHelper
+
+    from ..simulation import SimulatedAPO, SimulatedLCO, SimulatedObservatory
+
+
 @pytest.fixture
-def apogee(apo):
+def apogee(apo: SimulatedAPO):
     yield apo.actor.helpers.apogee
 
 
@@ -30,14 +38,16 @@ def apogee(apo):
         ("calbox", False, "apogeecal shutterClose"),
     ],
 )
-async def test_shutter(apo, apogee, shutter, is_open, expected):
+async def test_shutter(
+    apo: SimulatedAPO, apogee: APOGEEHelper, shutter: str, is_open: bool, expected: str
+):
     await apogee.shutter(apo.command, open=is_open, shutter=shutter)
 
     assert apo.sent == [expected]
     assert apo.sent.kwargs[0]["time_limit"] == 20
 
 
-async def test_shutter_invalid(apo, apogee):
+async def test_shutter_invalid(apo: SimulatedAPO, apogee: APOGEEHelper):
     with pytest.raises(ValueError, match="Invalid shutter"):
         await apogee.shutter(apo.command, shutter="bad", force=True)
 
@@ -45,7 +55,7 @@ async def test_shutter_invalid(apo, apogee):
         apogee.get_shutter_position("bad")
 
 
-async def test_shutter_lco_does_not_command_cold_shutter(lco):
+async def test_shutter_lco_does_not_command_cold_shutter(lco: SimulatedLCO):
     """The APOGEE cold shutter must never be commanded at LCO."""
 
     apogee = lco.actor.helpers.apogee
@@ -59,7 +69,9 @@ async def test_shutter_lco_does_not_command_cold_shutter(lco):
 
 
 @pytest.mark.parametrize("is_open", [True, False])
-async def test_shutter_already_in_position(apo, apogee, is_open):
+async def test_shutter_already_in_position(
+    apo: SimulatedAPO, apogee: APOGEEHelper, is_open: bool
+):
     apo.set("apogee", "shutterLimitSwitch", is_open, not is_open)
     assert apogee.get_shutter_position() is is_open
 
@@ -73,13 +85,15 @@ async def test_shutter_already_in_position(apo, apogee, is_open):
     assert apo.sent == (commands if is_open else commands[::-1])
 
 
-def _set_exposing(apo, exposing: bool):
+def _set_exposing(simulation: SimulatedObservatory, exposing: bool):
     state = "Exposing" if exposing else "Done"
-    apo.set("apogee", "exposureState", state, "science", 1, "file")
+    simulation.set("apogee", "exposureState", state, "science", 1, "file")
 
 
 @pytest.mark.parametrize("known", [True, False])
-async def test_close_shutter_when_done_not_exposing(apo, apogee, known):
+async def test_close_shutter_when_done_not_exposing(
+    apo: SimulatedAPO, apogee: APOGEEHelper, known: bool
+):
     """The shutter is closed now, also if the exposure state is unknown."""
 
     apo.set("apogee", "shutterLimitSwitch", False, True)
@@ -91,7 +105,7 @@ async def test_close_shutter_when_done_not_exposing(apo, apogee, known):
     assert apogee._close_shutter_task is None
 
 
-async def test_close_shutter_when_done_lco(lco):
+async def test_close_shutter_when_done_lco(lco: SimulatedLCO):
     """The cold shutter is not commanded at LCO."""
 
     apogee = lco.actor.helpers.apogee
@@ -102,7 +116,7 @@ async def test_close_shutter_when_done_lco(lco):
     assert apogee._close_shutter_task is None
 
 
-async def test_close_shutter_when_done_fails(apo, apogee):
+async def test_close_shutter_when_done_fails(apo: SimulatedAPO, apogee: APOGEEHelper):
     _set_exposing(apo, True)
     apo.sent.fail("apogee shutter close")
 
@@ -114,7 +128,9 @@ async def test_close_shutter_when_done_fails(apo, apogee):
 
 
 @pytest.mark.parametrize("closing", [True, False])
-async def test_open_shutter_cancels_scheduled_close(apo, apogee, closing):
+async def test_open_shutter_cancels_scheduled_close(
+    apo: SimulatedAPO, apogee: APOGEEHelper, closing: bool
+):
     """A new exposure cannot be spoiled by a close scheduled before."""
 
     apo.set("apogee", "shutterLimitSwitch", True, False)
@@ -156,19 +172,19 @@ async def test_open_shutter_cancels_scheduled_close(apo, apogee, closing):
     ],
 )
 async def test_get_shutter_position(
-    apo,
-    apogee,
-    shutter,
-    model,
-    key,
-    value,
-    expected,
+    apo: SimulatedAPO,
+    apogee: APOGEEHelper,
+    shutter: str,
+    model: str,
+    key: str,
+    value: list[bool | str | None],
+    expected: bool | None,
 ):
     apo.set(model, key, *value)
     assert apogee.get_shutter_position(shutter) is expected
 
 
-async def test_set_dither_position(apo, apogee):
+async def test_set_dither_position(apo: SimulatedAPO, apogee: APOGEEHelper):
     assert apogee.get_dither_position() == "A"
 
     assert await apogee.set_dither_position(apo.command, "a") is None
@@ -180,7 +196,9 @@ async def test_set_dither_position(apo, apogee):
 
 
 @pytest.mark.parametrize("position", [(None, None), (15.2, "?")])
-async def test_set_dither_position_unknown(apo, apogee, position):
+async def test_set_dither_position_unknown(
+    apo: SimulatedAPO, apogee: APOGEEHelper, position: tuple[float | None, str | None]
+):
     apo.set("apogee", "ditherPosition", *position)
     assert apogee.get_dither_position() is None
 
@@ -190,7 +208,7 @@ async def test_set_dither_position_unknown(apo, apogee, position):
     assert "Current dither position is unknown." in apo.actor.mock_replies
 
 
-async def test_set_dither_position_invalid(apo, apogee):
+async def test_set_dither_position_invalid(apo: SimulatedAPO, apogee: APOGEEHelper):
     with pytest.raises(HALError, match="Invalid dither position C"):
         await apogee.set_dither_position(apo.command, "C")
 
@@ -199,18 +217,20 @@ async def test_set_dither_position_invalid(apo, apogee):
     "state,expected",
     [("Exposing", True), ("Stopping", True), ("Done", False), ("Stopped", False)],
 )
-async def test_is_exposing(apo, apogee, state, expected):
+async def test_is_exposing(
+    apo: SimulatedAPO, apogee: APOGEEHelper, state: str, expected: bool
+):
     apo.set("apogee", "exposureState", state, "science", 1, "file")
     assert apogee.is_exposing() is expected
 
 
-async def test_get_exposure_state_unknown(apo, apogee):
+async def test_get_exposure_state_unknown(apo: SimulatedAPO, apogee: APOGEEHelper):
     apo.set("apogee", "exposureState", None, None, None, None)
     with pytest.raises(ValueError, match="Unknown APOGEE exposure state"):
         apogee.is_exposing()
 
 
-async def test_expose(apo, apogee):
+async def test_expose(apo: SimulatedAPO, apogee: APOGEEHelper):
     await apogee.expose(apo.command, 100, exp_type="DomeFlat", dither_position="B")
 
     assert apo.sent == [
@@ -220,7 +240,7 @@ async def test_expose(apo, apogee):
     assert apo.sent.kwargs[-1]["time_limit"] == 125
 
 
-async def test_expose_invalid_type(apo, apogee):
+async def test_expose_invalid_type(apo: SimulatedAPO, apogee: APOGEEHelper):
     with pytest.raises(HALError, match="Invalid exposure type"):
         await apogee.expose(apo.command, 100, exp_type="bad")
 
@@ -229,7 +249,13 @@ async def test_expose_invalid_type(apo, apogee):
     "current,sequence,expected",
     [("A", None, "AB"), ("B", None, "BA"), ("A", "bb", "BB")],
 )
-async def test_expose_dither_pair(apo, apogee, current, sequence, expected):
+async def test_expose_dither_pair(
+    apo: SimulatedAPO,
+    apogee: APOGEEHelper,
+    current: str,
+    sequence: str | None,
+    expected: str,
+):
     apo.set("apogee", "ditherPosition", 13.0, current)
 
     await apogee.expose_dither_pair(apo.command, 10, dither_sequence=sequence)
@@ -244,7 +270,7 @@ async def test_expose_dither_pair(apo, apogee, current, sequence, expected):
     assert apogee.exposure_time_remaining == 0
 
 
-async def test_expose_dither_pair_fails(apo, apogee):
+async def test_expose_dither_pair_fails(apo: SimulatedAPO, apogee: APOGEEHelper):
     with pytest.raises(HALError, match="Invalid dither sequence"):
         await apogee.expose_dither_pair(apo.command, 10, dither_sequence="AC")
 
@@ -253,7 +279,9 @@ async def test_expose_dither_pair_fails(apo, apogee):
         await apogee.expose_dither_pair(apo.command, 10)
 
 
-async def test_expose_dither_pair_fails_stops_timer(apo, apogee):
+async def test_expose_dither_pair_fails_stops_timer(
+    apo: SimulatedAPO, apogee: APOGEEHelper
+):
     apo.sent.fail("apogee expose")
     with pytest.raises(HALError):
         await apogee.expose_dither_pair(apo.command, 1000)
@@ -265,7 +293,7 @@ async def test_expose_dither_pair_fails_stops_timer(apo, apogee):
     assert apogee.exposure_time_remaining == 0
 
 
-async def test_abort_shutter_closed(apo, apogee):
+async def test_abort_shutter_closed(apo: SimulatedAPO, apogee: APOGEEHelper):
     """Aborting commands the shutter even if it is reported as closed."""
 
     apo.set("apogee", "shutterLimitSwitch", False, True)
@@ -275,7 +303,7 @@ async def test_abort_shutter_closed(apo, apogee):
     assert apo.sent[-1] == "apogee shutter close"
 
 
-async def test_abort(apo, apogee):
+async def test_abort(apo: SimulatedAPO, apogee: APOGEEHelper):
     assert await apogee.abort(apo.command) is True
     assert apo.sent == []
 
@@ -296,7 +324,14 @@ async def test_abort(apo, apogee):
         ("36", APOGEEGang.AT_PODIUM_ONEM, True, False),
     ],
 )
-async def test_gang_helper(apo, apogee, value, position, at_podium, at_cartridge):
+async def test_gang_helper(
+    apo: SimulatedAPO,
+    apogee: APOGEEHelper,
+    value: str,
+    position: APOGEEGang,
+    at_podium: bool,
+    at_cartridge: bool,
+):
     apo.set("mcp", "apogeeGang", value)
     await apo.clock.settle()
 

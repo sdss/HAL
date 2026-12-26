@@ -25,7 +25,7 @@ from hal.macros.macro import StageStatus
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
-    from hal.actor import HALActor
+    from ..simulation import MockedActor
 
 
 def _auto_pilot_run_once(macro: AutoPilotMacro):
@@ -38,7 +38,7 @@ def _auto_pilot_run_once(macro: AutoPilotMacro):
 
 
 @pytest.fixture()
-def mock_auto_pilot(actor: HALActor, mocker: MockerFixture):
+def mock_auto_pilot(actor: MockedActor, mocker: MockerFixture):
     macro = actor.helpers.macros["auto_pilot"]
     assert isinstance(macro, AutoPilotMacro)
 
@@ -74,7 +74,7 @@ def mock_auto_pilot(actor: HALActor, mocker: MockerFixture):
 
 
 @pytest.fixture()
-def block_load(actor: HALActor, mock_auto_pilot, mocker: MockerFixture):
+def block_load(actor: MockedActor, mock_auto_pilot: None, mocker: MockerFixture):
     """Holds the auto-pilot in the ``load`` stage until the event is set."""
 
     macro = actor.helpers.macros["auto_pilot"]
@@ -92,7 +92,7 @@ def block_load(actor: HALActor, mock_auto_pilot, mocker: MockerFixture):
     yield event
 
 
-async def _wait_until_loading(actor: HALActor):
+async def _wait_until_loading(actor: MockedActor):
     """Waits until the auto-pilot is in the ``load`` stage."""
 
     macro = actor.helpers.macros["auto_pilot"]
@@ -101,14 +101,14 @@ async def _wait_until_loading(actor: HALActor):
             await asyncio.sleep(0.01)
 
 
-async def test_command_auto_pilot(actor: HALActor, mock_auto_pilot):
+async def test_command_auto_pilot(actor: MockedActor, mock_auto_pilot: None):
     cmd = await actor.invoke_mock_command("auto-pilot")
     assert cmd.status.did_succeed
 
 
 async def test_command_auto_pilot_ignores_previous_readout_error(
-    actor: HALActor,
-    mock_auto_pilot,
+    actor: MockedActor,
+    mock_auto_pilot: None,
 ):
     actor.helpers.boss.readout_error = "previous error"
 
@@ -118,8 +118,8 @@ async def test_command_auto_pilot_ignores_previous_readout_error(
 
 
 async def test_command_auto_pilot_add_hartmann(
-    actor: HALActor,
-    mock_auto_pilot,
+    actor: MockedActor,
+    mock_auto_pilot: None,
     mocker: MockerFixture,
 ):
     mock_goto_reset = mocker.patch.object(actor.helpers.macros["goto_field"], "reset")
@@ -154,7 +154,7 @@ async def test_command_auto_pilot_add_hartmann(
 
 
 async def test_command_auto_pilot_add_hartmann_while_running(
-    actor: HALActor,
+    actor: MockedActor,
     block_load: asyncio.Event,
     mocker: MockerFixture,
 ):
@@ -190,7 +190,7 @@ async def test_command_auto_pilot_add_hartmann_while_running(
 
 
 async def test_command_auto_pilot_add_then_removehartmann_while_running(
-    actor: HALActor,
+    actor: MockedActor,
     block_load: asyncio.Event,
     mocker: MockerFixture,
 ):
@@ -226,8 +226,8 @@ async def test_command_auto_pilot_add_then_removehartmann_while_running(
 
 
 async def test_command_auto_pilot_goto_running(
-    actor: HALActor,
-    mock_auto_pilot,
+    actor: MockedActor,
+    mock_auto_pilot: None,
     mocker: MockerFixture,
 ):
     goto = actor.helpers.macros["goto_field"]
@@ -248,8 +248,8 @@ async def test_command_auto_pilot_goto_running(
 
 
 async def test_command_auto_pilot_goto_running_fails(
-    actor: HALActor,
-    mock_auto_pilot,
+    actor: MockedActor,
+    mock_auto_pilot: None,
     mocker: MockerFixture,
 ):
     goto = actor.helpers.macros["goto_field"]
@@ -270,14 +270,14 @@ async def test_command_auto_pilot_goto_running_fails(
 
 
 @pytest.mark.parametrize("option", ["--stop", "--modify", "--pause", "--resume"])
-async def test_command_auto_pilot_not_running(actor: HALActor, option: str):
+async def test_command_auto_pilot_not_running(actor: MockedActor, option: str):
     cmd = await actor.invoke_mock_command(f"auto-pilot {option}")
 
     assert cmd.status.did_fail
     assert "The auto pilot mode is not running" in cmd.replies.get("error")
 
 
-async def test_command_auto_pilot_running(actor: HALActor, mocker: MockerFixture):
+async def test_command_auto_pilot_running(actor: MockedActor, mocker: MockerFixture):
     """Tests the options that control an auto-pilot that is already running."""
 
     macro = actor.helpers.macros["auto_pilot"]

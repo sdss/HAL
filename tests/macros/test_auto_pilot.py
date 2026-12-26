@@ -21,15 +21,21 @@ from clu.command import Command
 from hal import config
 from hal.exceptions import MacroError
 from hal.macros.auto_pilot import AutoPilotMacro
+from hal.macros.expose import ExposeMacro
+
+from ..simulation import as_mock
 
 
 if TYPE_CHECKING:
-    from hal.actor.actor import HALActor
+    from typing import Any
+
     from hal.macros.macro import Macro
+
+    from ..simulation import MockedActor, SimulatedObservatory
 
 
 @pytest.fixture
-def mock_auto_pilot_macro(mocker: MockerFixture, actor: HALActor):
+def mock_auto_pilot_macro(mocker: MockerFixture, actor: MockedActor):
     macro = actor.helpers.macros["auto_pilot"]
     orig_run = macro.run
 
@@ -46,13 +52,13 @@ def mock_auto_pilot_macro(mocker: MockerFixture, actor: HALActor):
     macro.run = orig_run
 
 
-def test_auto_pilot_macro(actor: HALActor):
+def test_auto_pilot_macro(actor: MockedActor):
     macro = actor.helpers.macros["auto_pilot"]
     assert isinstance(macro, AutoPilotMacro)
 
 
 async def test_auto_pilot_command(
-    actor: HALActor,
+    actor: MockedActor,
     mock_auto_pilot_macro: AutoPilotMacro,
     mocker: MockerFixture,
 ):
@@ -86,7 +92,7 @@ async def test_auto_pilot_command(
     ],
 )
 async def test_auto_pilot_expose_time(
-    actor: HALActor,
+    actor: MockedActor,
     mock_auto_pilot_macro: AutoPilotMacro,
     mocker: MockerFixture,
     observatory: str,
@@ -132,7 +138,7 @@ async def test_auto_pilot_expose_time(
 
 
 async def test_auto_pilot_macro_preload_ahead(
-    actor: HALActor,
+    actor: MockedActor,
     mock_auto_pilot_macro: AutoPilotMacro,
     mocker: MockerFixture,
 ):
@@ -149,7 +155,7 @@ async def test_auto_pilot_macro_preload_ahead(
 
 
 @pytest.fixture
-def macro(observatory):
+def macro(observatory: SimulatedObservatory):
     macro = observatory.actor.helpers.macros["auto_pilot"]
     macro.reset(observatory.command)
 
@@ -164,7 +170,7 @@ def macro(observatory):
     yield macro
 
 
-def _set_boss(simulation, exposing: bool):
+def _set_boss(simulation: SimulatedObservatory, exposing: bool):
     """Sets the state of the BOSS spectrograph."""
 
     if simulation.actor.observatory == "APO":
@@ -175,7 +181,9 @@ def _set_boss(simulation, exposing: bool):
         simulation.set("yao", "sp2_status_names", state)
 
 
-async def test_auto_pilot_full(observatory, macro):
+async def test_auto_pilot_full(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro
+):
     """Loads a design, goes to field, exposes, and preloads the next design."""
 
     helpers = observatory.actor.helpers
@@ -209,7 +217,12 @@ async def test_auto_pilot_full(observatory, macro):
 
 
 @pytest.mark.parametrize("instrument", ["apogee", "boss"])
-async def test_prepare_unknown_state(observatory, macro, mocker, instrument):
+async def test_prepare_unknown_state(
+    observatory: SimulatedObservatory,
+    macro: AutoPilotMacro,
+    mocker: MockerFixture,
+    instrument: str,
+):
     if instrument == "apogee":
         observatory.set("apogee", "exposureState", None, None, None, None)
     elif observatory.actor.observatory == "APO":
@@ -225,11 +238,13 @@ async def test_prepare_unknown_state(observatory, macro, mocker, instrument):
 
 
 @pytest.mark.parametrize("observed", [True, False])
-async def test_prepare_while_exposing(observatory, macro, observed):
+async def test_prepare_while_exposing(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro, observed: bool
+):
     """Preloads a design if the current one has been observed."""
 
     boss = observatory.actor.helpers.boss
-    observatory.actor.helpers.jaeger.configuration.observed = observed
+    observatory.configuration.observed = observed
 
     _set_boss(observatory, True)
     boss._exposure_time_remaining = 100
@@ -246,7 +261,9 @@ async def test_prepare_while_exposing(observatory, macro, observed):
     assert observatory.sent.to("jaeger") == ([expected] if observed else [])
 
 
-async def test_preload_design_waits(observatory, macro):
+async def test_preload_design_waits(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro
+):
     boss = observatory.actor.helpers.boss
     _set_boss(observatory, True)
     boss._exposure_time_remaining = 400
@@ -260,7 +277,9 @@ async def test_preload_design_waits(observatory, macro):
     assert len(observatory.sent.to("jaeger")) == 1
 
 
-async def test_wait_integration_reads_pending(observatory, macro):
+async def test_wait_integration_reads_pending(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro
+):
     boss = observatory.actor.helpers.boss
     is_apo = observatory.actor.observatory == "APO"
     event = observatory.sent.block("boss exposure readout" if is_apo else "yao read")
@@ -278,7 +297,9 @@ async def test_wait_integration_reads_pending(observatory, macro):
 
 
 @pytest.mark.parametrize("stage", ["load", "goto_field", "expose"])
-async def test_readout_failed(observatory, macro, stage):
+async def test_readout_failed(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro, stage: str
+):
     """The auto-pilot stops if the last readout failed, even after new exposures."""
 
     boss = observatory.actor.helpers.boss
@@ -299,21 +320,25 @@ async def test_readout_failed(observatory, macro, stage):
     assert observatory.sent == []
 
 
-async def test_load_unobserved(observatory, macro):
+async def test_load_unobserved(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro
+):
     await macro.load()
 
     assert "Found unobserved configuration" in observatory.actor.mock_replies
     assert observatory.sent == []
 
 
-async def test_load_from_queue(observatory, macro):
-    observatory.actor.helpers.jaeger.configuration.observed = True
+async def test_load_from_queue(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro
+):
+    observatory.configuration.observed = True
     await macro.load()
 
-    assert observatory.actor.helpers.jaeger.configuration.design_id == 2000
+    assert observatory.configuration.design_id == 2000
 
 
-async def test_load_fails(observatory, macro):
+async def test_load_fails(observatory: SimulatedObservatory, macro: AutoPilotMacro):
     observatory.actor.helpers.jaeger.configuration = None
 
     observatory.sent.on("jaeger configuration load", lambda: None)
@@ -326,7 +351,12 @@ async def test_load_fails(observatory, macro):
 
 
 @pytest.mark.parametrize("fails", [True, False])
-async def test_load_preloaded(observatory, macro, mocker, fails):
+async def test_load_preloaded(
+    observatory: SimulatedObservatory,
+    macro: AutoPilotMacro,
+    mocker: MockerFixture,
+    fails: bool,
+):
     """If the preloaded design fails to load, uses the queue."""
 
     jaeger = observatory.actor.helpers.jaeger
@@ -340,31 +370,39 @@ async def test_load_preloaded(observatory, macro, mocker, fails):
     if fails:
         expected.append("configuration load --extra-epoch-delay 0.0")
     assert observatory.sent.to("jaeger") == expected
-    assert jaeger.configuration.design_id == 2000
+    assert observatory.configuration.design_id == 2000
 
 
-async def test_goto_field_no_configuration(observatory, macro):
+async def test_goto_field_no_configuration(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro
+):
     observatory.actor.helpers.jaeger.configuration = None
     with pytest.raises(MacroError, match="No configuration loaded"):
         await macro.goto_field()
 
 
 @pytest.mark.parametrize("attribute", ["goto_complete", "cloned"])
-async def test_goto_field_skipped(observatory, macro, attribute):
-    setattr(observatory.actor.helpers.jaeger.configuration, attribute, True)
+async def test_goto_field_skipped(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro, attribute: str
+):
+    setattr(observatory.configuration, attribute, True)
     await macro.goto_field()
 
     assert observatory.sent == []
 
 
-async def test_goto_field_fails(observatory, macro):
+async def test_goto_field_fails(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro
+):
     observatory.sent.fail("jaeger fvc loop")
     with pytest.raises(MacroError, match="Goto-field failed"):
         await macro.goto_field()
 
 
 @pytest.mark.parametrize("failed", [True, False])
-async def test_waits_for_running_macros(observatory, macro, failed):
+async def test_waits_for_running_macros(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro, failed: bool
+):
     """Waits for macros started by the user, and fails if they do."""
 
     for name in ["goto_field", "expose"]:
@@ -389,12 +427,16 @@ async def test_waits_for_running_macros(observatory, macro, failed):
             await macro._cancel_preload_task()
 
 
-async def test_expose_not_guiding(observatory, macro):
+async def test_expose_not_guiding(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro
+):
     with pytest.raises(MacroError, match="Guider is not running"):
         await macro.expose()
 
 
-async def test_expose_does_not_converge(observatory, macro):
+async def test_expose_does_not_converge(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro
+):
     observatory.set_guider(2)
     observatory.set_rms(10)
 
@@ -402,7 +444,9 @@ async def test_expose_does_not_converge(observatory, macro):
         await macro.expose()
 
 
-async def test_expose_fails(observatory, macro, mocker):
+async def test_expose_fails(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro, mocker: MockerFixture
+):
     observatory.set_guider(2)
     observatory.set_rms(1)
     expose = observatory.actor.helpers.macros["expose"]
@@ -416,8 +460,11 @@ async def test_expose_fails(observatory, macro, mocker):
     assert macro._preload_task is None
 
 
-async def test_schedule_preload_cancelled(observatory, macro):
+async def test_schedule_preload_cancelled(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro
+):
     expose = observatory.actor.helpers.macros["expose"]
+    assert isinstance(expose, ExposeMacro)
     expose.reset(observatory.command)
     expose._running = True
     expose.expose_helper.etr = 100
@@ -430,7 +477,12 @@ async def test_schedule_preload_cancelled(observatory, macro):
 
 
 @pytest.mark.parametrize("enabled", [["boss"], ["apogee"], ["apogee", "boss"]])
-async def test_enabled_instruments(observatory, macro, mocker, enabled):
+async def test_enabled_instruments(
+    observatory: SimulatedObservatory,
+    macro: AutoPilotMacro,
+    mocker: MockerFixture,
+    enabled: list[str],
+):
     observatory.set_guider(2)
     observatory.set_rms(1)
     mocker.patch.dict(config, {"enabled_instruments": enabled})
@@ -446,12 +498,18 @@ async def test_enabled_instruments(observatory, macro, mocker, enabled):
 
 
 @pytest.mark.parametrize("count", [1, 2])
-async def test_apogee_exposure_time_without_boss(observatory, macro, mocker, count):
+async def test_apogee_exposure_time_without_boss(
+    observatory: SimulatedObservatory,
+    macro: AutoPilotMacro,
+    mocker: MockerFixture,
+    count: int,
+):
     """APOGEE exposes for the same time whether BOSS is enabled or not."""
 
     observatory.set_guider(2)
     observatory.set_rms(1)
     expose = observatory.actor.helpers.macros["expose"]
+    assert isinstance(expose, ExposeMacro)
     macro.config["count"] = count
 
     exptimes = []
@@ -469,7 +527,9 @@ async def test_apogee_exposure_time_without_boss(observatory, macro, mocker, cou
         assert without_boss == with_boss
 
 
-async def test_no_enabled_instruments(observatory, macro, mocker):
+async def test_no_enabled_instruments(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro, mocker: MockerFixture
+):
     observatory.set_guider(2)
     observatory.set_rms(1)
     mocker.patch.dict(config, {"enabled_instruments": []})
@@ -478,11 +538,13 @@ async def test_no_enabled_instruments(observatory, macro, mocker):
         await macro.expose()
 
 
-async def test_expose_cancelled(observatory, macro):
+async def test_expose_cancelled(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro
+):
     """Cancelling the expose macro stops the auto-pilot."""
 
     actor = observatory.actor
-    configuration = actor.helpers.jaeger.configuration
+    configuration = observatory.configuration
     configuration.goto_complete = True
     observatory.set_guider(2)
     observatory.set_rms(1)
@@ -511,8 +573,10 @@ async def test_expose_cancelled(observatory, macro):
     assert "jaeger configuration" not in " ".join(observatory.sent)
 
 
-async def test_failure_cancels_preload(observatory, macro):
-    observatory.actor.helpers.jaeger.configuration.goto_complete = True
+async def test_failure_cancels_preload(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro
+):
+    observatory.configuration.goto_complete = True
     observatory.set_guider(2)
     observatory.set_rms(1)
     observatory.sent.reply("jaeger ieb status", fbi_led=[5.0, 5.0])
@@ -530,13 +594,18 @@ async def test_failure_cancels_preload(observatory, macro):
     "position,expected", [("A", "AB"), ("B", "BA"), ("?", "AB"), (None, "AB")]
 )
 async def test_expose_starts_at_current_dither(
-    observatory, macro, mocker, position, expected
+    observatory: SimulatedObservatory,
+    macro: AutoPilotMacro,
+    mocker: MockerFixture,
+    position: str | None,
+    expected: str,
 ):
     observatory.set_guider(2)
     observatory.set_rms(1)
     observatory.set("apogee", "ditherPosition", 13.0, position)
 
     expose = observatory.actor.helpers.macros["expose"]
+    assert isinstance(expose, ExposeMacro)
     mocker.patch.object(expose, "run", return_value=True)
 
     await macro.expose()
@@ -546,7 +615,9 @@ async def test_expose_starts_at_current_dither(
     assert "".join(exp.dither_position for exp in exposures) == expected
 
 
-async def test_expose_waits_for_guider(observatory, macro, mocker):
+async def test_expose_waits_for_guider(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro, mocker: MockerFixture
+):
     """The guide loop starts in the background and can take some time."""
 
     expose = observatory.actor.helpers.macros["expose"]
@@ -559,14 +630,15 @@ async def test_expose_waits_for_guider(observatory, macro, mocker):
     await macro.expose()
     await macro._cancel_preload_task()
 
-    expose.run.assert_called_once()
+    as_mock(expose.run).assert_called_once()
 
 
-async def test_load_waits_for_configuration(observatory, macro):
+async def test_load_waits_for_configuration(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro
+):
     """Waits for the new configuration instead of using the previous one."""
 
-    jaeger = observatory.actor.helpers.jaeger
-    jaeger.configuration.observed = True
+    observatory.configuration.observed = True
     observatory.sent.on("jaeger configuration load", lambda: None)
 
     task = asyncio.create_task(macro.load())
@@ -582,8 +654,10 @@ async def test_load_waits_for_configuration(observatory, macro):
     assert message in observatory.actor.mock_replies
 
 
-async def test_load_configuration_not_received(observatory, macro):
-    observatory.actor.helpers.jaeger.configuration.observed = True
+async def test_load_configuration_not_received(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro
+):
+    observatory.configuration.observed = True
     observatory.sent.on("jaeger configuration load", lambda: None)
 
     await macro.load()
@@ -594,10 +668,11 @@ async def test_load_configuration_not_received(observatory, macro):
 
 
 @pytest.fixture
-def exposing(observatory, macro):
+def exposing(observatory: SimulatedObservatory, macro: AutoPilotMacro):
     """The expose macro is running and it is time to preload the next design."""
 
     expose = observatory.actor.helpers.macros["expose"]
+    assert isinstance(expose, ExposeMacro)
     expose.reset(observatory.command)
     expose._running = True
     expose.expose_helper.etr = 300
@@ -607,18 +682,25 @@ def exposing(observatory, macro):
     expose._running = False
 
 
-async def test_preload_retries(observatory, macro, exposing, mocker):
+async def test_preload_retries(
+    observatory: SimulatedObservatory,
+    macro: AutoPilotMacro,
+    exposing: ExposeMacro,
+    mocker: MockerFixture,
+):
     jaeger = observatory.actor.helpers.jaeger
     load = mocker.patch.object(jaeger, "load_from_queue", side_effect=[False, True])
 
     await macro._schedule_preload(300)
 
     assert load.call_count == 2
-    assert jaeger.configuration.observed
+    assert observatory.configuration.observed
     assert observatory.clock.sleeps == [1, 10]
 
 
-async def test_preload_retries_max_attempts(observatory, macro, exposing):
+async def test_preload_retries_max_attempts(
+    observatory: SimulatedObservatory, macro: AutoPilotMacro, exposing: ExposeMacro
+):
     observatory.sent.fail("jaeger configuration preload")
     await macro._schedule_preload(300)
 
@@ -626,10 +708,16 @@ async def test_preload_retries_max_attempts(observatory, macro, exposing):
 
 
 @pytest.mark.parametrize("reason", ["cancelled", "etr", "finished"])
-async def test_preload_does_not_retry(observatory, macro, exposing, mocker, reason):
+async def test_preload_does_not_retry(
+    observatory: SimulatedObservatory,
+    macro: AutoPilotMacro,
+    exposing: ExposeMacro,
+    mocker: MockerFixture,
+    reason: str,
+):
     """Does not retry if the preload may overlap with the load of the next design."""
 
-    def fail(*args, **kwargs):
+    def fail(*args: Any, **kwargs: Any):
         if reason == "cancelled":
             macro.cancelled = True
         elif reason == "etr":
@@ -644,4 +732,4 @@ async def test_preload_does_not_retry(observatory, macro, exposing, mocker, reas
     await macro._schedule_preload(300)
 
     assert load.call_count == 1
-    assert jaeger.configuration.observed
+    assert observatory.configuration.observed

@@ -10,18 +10,26 @@ from __future__ import annotations
 
 import asyncio
 
+from typing import TYPE_CHECKING
+
 import pytest
 
 from hal import config
 from hal.exceptions import HALError
 
 
+if TYPE_CHECKING:
+    from hal.helpers.lamps import LampsHelperAPO, LampsHelperLCO
+
+    from ..simulation import SimulatedAPO, SimulatedLCO, SimulatedObservatory
+
+
 @pytest.fixture
-def lamps(apo):
+def lamps(apo: SimulatedAPO):
     yield apo.actor.helpers.lamps
 
 
-async def test_list_status(apo, lamps):
+async def test_list_status(apo: SimulatedAPO, lamps: LampsHelperAPO):
     apo.set_lamp("ff", True, elapsed=5)
     apo.set_lamp("HgCd", True, elapsed=5)
     apo.set("mcp", "NeLampCommandedOn", True)
@@ -39,7 +47,7 @@ async def test_list_status(apo, lamps):
     assert status["Ne"][:2] == (True, False)
 
 
-async def test_list_status_not_on_yet(apo, lamps):
+async def test_list_status_not_on_yet(apo: SimulatedAPO, lamps: LampsHelperAPO):
     """A lamp that is not on is not warmed up, even if it changed a long time ago."""
 
     apo.set_lamp("HgCd", True, on=False, elapsed=1000)
@@ -49,7 +57,7 @@ async def test_list_status_not_on_yet(apo, lamps):
     assert status["HgCd"][3] is False
 
 
-async def test_list_status_unknown(apo, lamps):
+async def test_list_status_unknown(apo: SimulatedAPO, lamps: LampsHelperAPO):
     apo.set("mcp", "NeLamp", None, None, None, None)
     with pytest.raises(HALError, match="Failed getting NeLamp"):
         lamps.list_status()
@@ -59,7 +67,7 @@ async def test_list_status_unknown(apo, lamps):
         lamps.list_status()
 
 
-async def test_turn_lamp_on_waits_for_warm_up(apo, lamps):
+async def test_turn_lamp_on_waits_for_warm_up(apo: SimulatedAPO, lamps: LampsHelperAPO):
     start = apo.clock.now
     await lamps.turn_lamp(apo.command, ["HgCd", "Ne"], True)
 
@@ -68,12 +76,12 @@ async def test_turn_lamp_on_waits_for_warm_up(apo, lamps):
     assert "Lamps HgCd,Ne are on and warmed up." in apo.actor.mock_replies
 
 
-async def test_turn_one_lamp_on(apo, lamps):
+async def test_turn_one_lamp_on(apo: SimulatedAPO, lamps: LampsHelperAPO):
     await lamps.turn_lamp(apo.command, "Ne", True)
     assert "Lamp Ne is on and warmed up." in apo.actor.mock_replies
 
 
-async def test_turn_two_lamps_off(apo, lamps):
+async def test_turn_two_lamps_off(apo: SimulatedAPO, lamps: LampsHelperAPO):
     for lamp in ["HgCd", "Ne"]:
         apo.set_lamp(lamp, True, elapsed=100)
 
@@ -81,7 +89,7 @@ async def test_turn_two_lamps_off(apo, lamps):
     assert "Lamps HgCd,Ne are off." in apo.actor.mock_replies
 
 
-async def test_turn_lamp_already_on(apo, lamps):
+async def test_turn_lamp_already_on(apo: SimulatedAPO, lamps: LampsHelperAPO):
     apo.set_lamp("Ne", True, elapsed=100)
 
     await lamps.turn_lamp(apo.command, "Ne", True)
@@ -91,7 +99,7 @@ async def test_turn_lamp_already_on(apo, lamps):
     assert apo.sent == ["mcp ne_on"]
 
 
-async def test_turn_lamp_turn_off_others(apo, lamps):
+async def test_turn_lamp_turn_off_others(apo: SimulatedAPO, lamps: LampsHelperAPO):
     apo.set_lamp("Ne", True, elapsed=100)
 
     await lamps.turn_lamp(apo.command, "ff", True, turn_off_others=True, delay=10)
@@ -100,7 +108,7 @@ async def test_turn_lamp_turn_off_others(apo, lamps):
     assert apo.clock.sleeps[0] == 10
 
 
-async def test_turn_lamp_off(apo, lamps):
+async def test_turn_lamp_off(apo: SimulatedAPO, lamps: LampsHelperAPO):
     apo.set_lamp("Ne", True, elapsed=100)
 
     await lamps.turn_lamp(apo.command, "Ne", False)
@@ -109,7 +117,7 @@ async def test_turn_lamp_off(apo, lamps):
     assert "Lamp Ne is off." in apo.actor.mock_replies
 
 
-async def test_turn_lamp_invalid(observatory):
+async def test_turn_lamp_invalid(observatory: SimulatedObservatory):
     with pytest.raises(HALError, match="Invalid lamp bad"):
         await observatory.actor.helpers.lamps.turn_lamp(
             observatory.command,
@@ -118,7 +126,7 @@ async def test_turn_lamp_invalid(observatory):
         )
 
 
-async def test_all_off(apo, lamps):
+async def test_all_off(apo: SimulatedAPO, lamps: LampsHelperAPO):
     apo.set_lamp("Ne", True, elapsed=100)
     apo.set_lamp("HgCd", True, elapsed=100)
 
@@ -128,7 +136,7 @@ async def test_all_off(apo, lamps):
     assert not any(lamp[0] for lamp in lamps.list_status().values())
 
 
-async def test_all_off_already_off(apo, lamps):
+async def test_all_off_already_off(apo: SimulatedAPO, lamps: LampsHelperAPO):
     await lamps.all_off(apo.command)
     assert apo.sent == []
 
@@ -140,7 +148,9 @@ async def test_all_off_already_off(apo, lamps):
 
 
 @pytest.mark.parametrize("commanded,on", [(True, False), (False, True)])
-async def test_all_off_changing_state(apo, lamps, commanded, on):
+async def test_all_off_changing_state(
+    apo: SimulatedAPO, lamps: LampsHelperAPO, commanded: bool, on: bool
+):
     """Lamps that are turning on or off are commanded off."""
 
     apo.set_lamp("Ne", commanded, on=on)
@@ -149,7 +159,7 @@ async def test_all_off_changing_state(apo, lamps, commanded, on):
     assert apo.sent == ["mcp ne_off"]
 
 
-async def test_turn_lamp_on_delayed_status(apo, lamps):
+async def test_turn_lamp_on_delayed_status(apo: SimulatedAPO, lamps: LampsHelperAPO):
     # The lamp has been off for a long time. The status is updated after 3 seconds.
     apo.sent.on("mcp hgcd_on", lambda: None)
 
@@ -165,7 +175,9 @@ async def test_turn_lamp_on_delayed_status(apo, lamps):
 
 
 @pytest.mark.parametrize("state", [True, False])
-async def test_turn_lamp_does_not_change_state(apo, lamps, state):
+async def test_turn_lamp_does_not_change_state(
+    apo: SimulatedAPO, lamps: LampsHelperAPO, state: bool
+):
     """Fails if one of the lamps does not turn on or off."""
 
     state_str = "on" if state else "off"
@@ -192,7 +204,9 @@ async def test_turn_lamp_does_not_change_state(apo, lamps, state):
     )
 
 
-async def test_turn_lamp_warm_up_longer_than_timeout(apo, lamps):
+async def test_turn_lamp_warm_up_longer_than_timeout(
+    apo: SimulatedAPO, lamps: LampsHelperAPO
+):
     """The time limit does not include the warm-up."""
 
     assert lamps.WARMUP["HgCd"] > config["timeouts"]["lamps_state"]
@@ -203,11 +217,11 @@ async def test_turn_lamp_warm_up_longer_than_timeout(apo, lamps):
 
 
 @pytest.fixture
-def lco_lamps(lco):
+def lco_lamps(lco: SimulatedLCO):
     yield lco.actor.helpers.lamps
 
 
-async def test_lco_list_status(lco, lco_lamps):
+async def test_lco_list_status(lco: SimulatedLCO, lco_lamps: LampsHelperLCO):
     lco.set_lamp("HeAr", "ON")
     lco.set_lamp("Ne", "WARMING")
 
@@ -222,7 +236,7 @@ async def test_lco_list_status(lco, lco_lamps):
         lco_lamps.list_status()
 
 
-async def test_lco_turn_lamp(lco, lco_lamps):
+async def test_lco_turn_lamp(lco: SimulatedLCO, lco_lamps: LampsHelperLCO):
     lco.set_lamp("TCS_FF", "ON")
     lco.set_lamp("Ne", "ON")
 
@@ -238,7 +252,7 @@ async def test_lco_turn_lamp(lco, lco_lamps):
     assert lco.clock.sleeps == [5]
 
 
-async def test_lco_turn_lamp_retries(lco, lco_lamps):
+async def test_lco_turn_lamp_retries(lco: SimulatedLCO, lco_lamps: LampsHelperLCO):
     lco.sent.fail("lcolamps on Ne")
 
     with pytest.raises(HALError):
@@ -248,6 +262,6 @@ async def test_lco_turn_lamp_retries(lco, lco_lamps):
     assert "Retrying lamps." in lco.actor.mock_replies
 
 
-async def test_lco_all_off(lco, lco_lamps):
+async def test_lco_all_off(lco: SimulatedLCO, lco_lamps: LampsHelperLCO):
     await lco_lamps.all_off(lco.command)
     assert lco.sent == ["lcolamps off"]

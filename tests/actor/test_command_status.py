@@ -11,12 +11,20 @@ from __future__ import annotations
 import json
 import pathlib
 
+from typing import TYPE_CHECKING
+
 import pytest
 
 import hal
 
 
-async def test_status(observatory):
+if TYPE_CHECKING:
+    from pytest_mock import MockerFixture
+
+    from ..simulation import Clock, MockedActor, SimulatedLCO, SimulatedObservatory
+
+
+async def test_status(observatory: SimulatedObservatory):
     actor = observatory.actor
     actor.helpers.macros["expose"]._running = True
     actor.helpers.bypasses.add("jaeger")
@@ -29,7 +37,7 @@ async def test_status(observatory):
     assert "available_scripts" in actor.mock_replies[1]
 
 
-async def test_status_full(observatory):
+async def test_status_full(observatory: SimulatedObservatory):
     actor = observatory.actor
 
     cmd = await actor.invoke_mock_command("status --full")
@@ -47,7 +55,9 @@ async def test_status_full(observatory):
     "command,name",
     [("test", "test"), ("calibrations apogee-dome-flat", "apogee_dome_flat")],
 )
-async def test_run_macro_commands(actor, mocker, command, name, result):
+async def test_run_macro_commands(
+    actor: MockedActor, mocker: MockerFixture, command: str, name: str, result: bool
+):
     """Commands that only run a macro."""
 
     run = mocker.patch.object(actor.helpers.macros[name], "run", return_value=result)
@@ -57,7 +67,7 @@ async def test_run_macro_commands(actor, mocker, command, name, result):
     run.assert_called_once()
 
 
-async def test_command_test(actor, clock):
+async def test_command_test(actor: MockedActor, clock: Clock):
     """Actually runs the test macro."""
 
     cmd = await actor.invoke_mock_command("test")
@@ -66,7 +76,7 @@ async def test_command_test(actor, clock):
     assert not actor.helpers.macros["test"].running
 
 
-async def test_apogee_dome_flat_lco(lco):
+async def test_apogee_dome_flat_lco(lco: SimulatedLCO):
     """The dome flat needs the FFS, which are only available at APO."""
 
     cmd = await lco.actor.invoke_mock_command("calibrations apogee-dome-flat")
@@ -83,6 +93,6 @@ def test_schema_additional_properties():
     assert "additionalProperties" not in schema["properties"]
 
 
-async def test_unknown_keyword_is_rejected(actor):
+async def test_unknown_keyword_is_rejected(actor: MockedActor):
     actor.write("i", bad_keyword=1)
     assert "Failed validating the reply" in actor.mock_replies[-1]["error"]

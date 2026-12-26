@@ -10,11 +10,30 @@ from __future__ import annotations
 
 import asyncio
 
+from typing import TYPE_CHECKING
+
 import pytest
 
 from hal.exceptions import HALError, MacroError
+from hal.helpers.lamps import LampsHelperAPO
 from hal.macros.goto_field import _GotoFieldBaseMacro
 from hal.macros.macro import Macro, StageStatus
+
+from ..simulation import SimulatedAPO, SimulatedLCO
+
+
+if TYPE_CHECKING:
+    from typing import Any
+
+    from pytest_mock import MockerFixture
+
+    from hal.macros.goto_field import GotoFieldAPOMacro, GotoFieldLCOMacro
+    from hal.macros.macro import StageType
+
+    from ..simulation import (
+        SentCommands,
+        SimulatedObservatory,
+    )
 
 
 # The method is mocked in all the tests. This is the original one.
@@ -25,7 +44,7 @@ KEEP = "/keep=(arc,gcorr,calib,bore)"
 
 
 @pytest.fixture
-def macro(observatory):
+def macro(observatory: SimulatedObservatory):
     macro = observatory.actor.helpers.macros["goto_field"]
     macro.reset(observatory.command)
 
@@ -33,7 +52,7 @@ def macro(observatory):
 
 
 @pytest.fixture
-def apo_macro(apo):
+def apo_macro(apo: SimulatedAPO):
     macro = apo.actor.helpers.macros["goto_field"]
     macro.reset(apo.command)
 
@@ -41,20 +60,25 @@ def apo_macro(apo):
 
 
 @pytest.fixture
-def lco_macro(lco):
+def lco_macro(lco: SimulatedLCO):
     macro = lco.actor.helpers.macros["goto_field"]
     macro.reset(lco.command)
 
     yield macro
 
 
-def _index(sent, prefix: str):
+def _index(sent: SentCommands, prefix: str):
     """Returns the position of the first command that starts with ``prefix``."""
 
     return next(ii for ii, cmd in enumerate(sent) if cmd.startswith(prefix))
 
 
-async def _run(simulation, macro, stages: list[str], **opts):
+async def _run(
+    simulation: SimulatedObservatory,
+    macro: _GotoFieldBaseMacro,
+    stages: list[StageType],
+    **opts: Any,
+):
     """Runs some stages of the macro."""
 
     macro.reset(simulation.command, stages, **opts)
@@ -64,10 +88,10 @@ async def _run(simulation, macro, stages: list[str], **opts):
     return result
 
 
-async def test_new_field(observatory, macro):
+async def test_new_field(observatory: SimulatedObservatory, macro: _GotoFieldBaseMacro):
     """Runs the full sequence used by the auto-pilot for a new field."""
 
-    configuration = observatory.actor.helpers.jaeger.configuration
+    configuration = observatory.configuration
     stages = configuration.get_goto_field_stages()
 
     assert await _run(observatory, macro, stages) is True
@@ -97,12 +121,15 @@ async def test_new_field(observatory, macro):
     if is_apo:
         lamps = observatory.actor.helpers.lamps.list_status()
         assert not any(lamp[0] for lamp in lamps.values())
+        assert observatory.actor.helpers.ffs is not None
         assert observatory.actor.helpers.ffs.all_open()
     else:
         assert "lcolamps off" in sent[-3:]
 
 
-async def test_prepare_configuration_too_old(observatory, macro):
+async def test_prepare_configuration_too_old(
+    observatory: SimulatedObservatory, macro: _GotoFieldBaseMacro
+):
     observatory.clock.now += 3601
 
     assert await _run(observatory, macro, ["reconfigure"]) is False
@@ -110,14 +137,18 @@ async def test_prepare_configuration_too_old(observatory, macro):
     assert "jaeger configuration execute" not in observatory.sent
 
 
-async def test_prepare_configuration_age_unknown(apo, apo_macro):
+async def test_prepare_configuration_age_unknown(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro
+):
     apo.actor.models["jaeger"]["configuration_loaded"].last_seen = None
 
     assert await _run(apo, apo_macro, ["reconfigure"]) is True
     assert "The age of the loaded configuration is unknown." in apo.actor.mock_replies
 
 
-async def test_prepare_apogee_disabled(apo, apo_macro, monkeypatch):
+async def test_prepare_apogee_disabled(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro, monkeypatch: pytest.MonkeyPatch
+):
     monkeypatch.setitem(apo.actor.config, "enabled_instruments", ["boss"])
 
     await _run(apo, apo_macro, ["lamps"])
@@ -133,7 +164,12 @@ async def test_prepare_apogee_disabled(apo, apo_macro, monkeypatch):
         (["fvc", "boss_flat"], []),
     ],
 )
-async def test_prepare_lamps(apo, apo_macro, stages, on):
+async def test_prepare_lamps(
+    apo: SimulatedAPO,
+    apo_macro: GotoFieldAPOMacro,
+    stages: list[StageType],
+    on: list[str],
+):
     """Turns on the lamps in advance, except those that affect the FVC image."""
 
     apo.set_ffs("10")
@@ -148,7 +184,9 @@ async def test_prepare_lamps(apo, apo_macro, stages, on):
     assert "ffs.close" in apo.sent.to("mcp")
 
 
-async def test_reconfigure_not_folded(observatory, macro):
+async def test_reconfigure_not_folded(
+    observatory: SimulatedObservatory, macro: _GotoFieldBaseMacro
+):
     observatory.sent.reply("jaeger unwind --status", folded=[False])
 
     assert await _run(observatory, macro, ["reconfigure"]) is True
@@ -160,7 +198,9 @@ async def test_reconfigure_not_folded(observatory, macro):
 
 
 @pytest.mark.parametrize("bypass", ["jaeger", "all"])
-async def test_reconfigure_bypassed(observatory, macro, bypass):
+async def test_reconfigure_bypassed(
+    observatory: SimulatedObservatory, macro: _GotoFieldBaseMacro, bypass: str
+):
     """The robots are not moved and the macro continues with the next stages."""
 
     observatory.actor.helpers.bypasses.add(bypass)
@@ -175,7 +215,9 @@ async def test_reconfigure_bypassed(observatory, macro, bypass):
 
 
 @pytest.mark.parametrize("unwind_fails", [True, False])
-async def test_reconfigure_reverse_fails(apo, apo_macro, unwind_fails):
+async def test_reconfigure_reverse_fails(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro, unwind_fails: bool
+):
     apo.sent.fail("jaeger configuration reverse")
     if unwind_fails:
         apo.sent.fail("jaeger unwind")
@@ -190,22 +232,24 @@ async def test_reconfigure_reverse_fails(apo, apo_macro, unwind_fails):
     assert executed is not unwind_fails
 
 
-async def test_partial_goto_is_complete(observatory, macro):
+async def test_partial_goto_is_complete(
+    observatory: SimulatedObservatory, macro: _GotoFieldBaseMacro
+):
     """Only the selected stages are needed, e.g., arcs for a cloned configuration."""
 
-    configuration = observatory.actor.helpers.jaeger.configuration
+    configuration = observatory.configuration
     assert not configuration.goto_complete
 
     assert await _run(observatory, macro, ["boss_arcs"]) is True
     assert configuration.goto_complete
 
 
-async def test_fvc_fails(observatory, macro):
+async def test_fvc_fails(observatory: SimulatedObservatory, macro: _GotoFieldBaseMacro):
     observatory.sent.fail("jaeger fvc loop")
 
     assert await _run(observatory, macro, ["fvc", "guide"]) is False
     assert "FVC loop failed." in observatory.actor.mock_replies
-    assert not observatory.actor.helpers.jaeger.configuration.goto_complete
+    assert not observatory.configuration.goto_complete
     assert not any(cmd.startswith("cherno guide") for cmd in observatory.sent)
 
 
@@ -224,7 +268,9 @@ async def test_fvc_fails(observatory, macro):
         ({"keep_offsets": False}, f"{SLEW} /rotwrap=middle "),
     ],
 )
-async def test_slew_apo(apo, apo_macro, opts, expected):
+async def test_slew_apo(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro, opts: dict[str, Any], expected: str
+):
     assert await _run(apo, apo_macro, ["slew"], **opts) is True
 
     # The rotator is halted for the FVC.
@@ -235,13 +281,15 @@ async def test_slew_apo(apo, apo_macro, opts, expected):
     "fixed_altaz,message",
     [(True, "fixed alt/az/rot position"), (False, "fixed rotator angle")],
 )
-async def test_slew_apo_fixed_message(apo, apo_macro, fixed_altaz, message):
+async def test_slew_apo_fixed_message(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro, fixed_altaz: bool, message: str
+):
     opts = {"fixed_rot": True, "fixed_altaz": fixed_altaz}
     assert await _run(apo, apo_macro, ["slew"], **opts) is True
     assert f"Slewing to field with {message}." in apo.actor.mock_replies
 
 
-async def test_background_task_fails(apo, apo_macro):
+async def test_background_task_fails(apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro):
     """The macro does not wait for the shutter, but reports if it fails."""
 
     apo.set("apogee", "shutterLimitSwitch", True, False)
@@ -255,7 +303,9 @@ async def test_background_task_fails(apo, apo_macro):
     assert len(apo_macro._background_tasks) == 0
 
 
-async def test_slew_apo_fails(apo, apo_macro, mocker):
+async def test_slew_apo_fails(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro, mocker: MockerFixture
+):
     apo.set("tcc", "azStat", 0.0, 0.0, 0.0, 1)
     assert await _run(apo, apo_macro, ["slew"]) is False
     assert "Some axes are not clear" in apo.messages("error")[-1]
@@ -267,8 +317,10 @@ async def test_slew_apo_fails(apo, apo_macro, mocker):
 
 
 @pytest.mark.parametrize("screen", [True, False])
-async def test_slew_lco(lco, lco_macro, screen):
-    stages = ["slew", "boss_flat", "guide"] if screen else ["slew", "guide"]
+async def test_slew_lco(lco: SimulatedLCO, lco_macro: GotoFieldLCOMacro, screen: bool):
+    stages: list[StageType] = (
+        ["slew", "boss_flat", "guide"] if screen else ["slew", "guide"]
+    )
     assert await _run(lco, lco_macro, stages) is True
 
     slews = lco.sent.to("lcotcc")
@@ -282,12 +334,16 @@ async def test_slew_lco(lco, lco_macro, screen):
     assert "/screen" not in slews[-1]
 
 
-async def test_lco_does_not_stop_guiding_without_slew(lco, lco_macro):
+async def test_lco_does_not_stop_guiding_without_slew(
+    lco: SimulatedLCO, lco_macro: GotoFieldLCOMacro
+):
     await _run(lco, lco_macro, ["fvc"])
     assert "cherno stop" not in lco.sent
 
 
-async def test_unknown_coordinates(observatory, macro):
+async def test_unknown_coordinates(
+    observatory: SimulatedObservatory, macro: _GotoFieldBaseMacro
+):
     values = observatory.configuration_loaded()
     values[3] = None
     observatory.set("jaeger", "configuration_loaded", *values)
@@ -304,12 +360,19 @@ async def test_unknown_coordinates(observatory, macro):
         (None, (10, 60, 5)),
     ],
 )
-async def test_slew_offsets_are_applied(observatory, macro, offsets, expected):
+async def test_slew_offsets_are_applied(
+    observatory: SimulatedObservatory,
+    macro: _GotoFieldBaseMacro,
+    offsets: dict[str, float] | None,
+    expected: tuple[float, float, float],
+):
     macro.config["slew_offsets"] = {observatory.actor.observatory: offsets}
     assert macro._get_pointing() == pytest.approx(expected)
 
 
-async def test_default_slew_offsets(observatory, macro):
+async def test_default_slew_offsets(
+    observatory: SimulatedObservatory, macro: _GotoFieldBaseMacro
+):
     """By default no offsets are applied."""
 
     assert macro._get_pointing() == (10, 60, 5)
@@ -318,7 +381,9 @@ async def test_default_slew_offsets(observatory, macro):
     assert macro._get_pointing() == (10, 60, 5)
 
 
-async def test_slew_lco_bypassed(lco, lco_macro, mocker):
+async def test_slew_lco_bypassed(
+    lco: SimulatedLCO, lco_macro: GotoFieldLCOMacro, mocker: MockerFixture
+):
     """The tcc bypass applies to lcotcc."""
 
     # Use the original method, which handles the bypasses.
@@ -334,11 +399,13 @@ async def test_slew_lco_bypassed(lco, lco_macro, mocker):
 
 
 @pytest.mark.parametrize("ready", [True, False])
-async def test_flat(observatory, macro, ready):
+async def test_flat(
+    observatory: SimulatedObservatory, macro: _GotoFieldBaseMacro, ready: bool
+):
     is_apo = observatory.actor.observatory == "APO"
-    if ready and is_apo:
+    if ready and isinstance(observatory, SimulatedAPO):
         observatory.set_lamp("ff", True, elapsed=100)
-    elif ready:
+    elif ready and isinstance(observatory, SimulatedLCO):
         observatory.set_lamp("TCS_FF", "ON")
 
     assert await _run(observatory, macro, ["boss_flat"]) is True
@@ -353,7 +420,7 @@ async def test_flat(observatory, macro, ready):
         assert observatory.sent.to("yao") == ["expose --flat 100 --no-readout", "read"]
 
 
-async def test_flat_turns_lamp_on(apo, apo_macro):
+async def test_flat_turns_lamp_on(apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro):
     apo_macro.reset(apo.command, ["boss_flat"])
 
     await apo_macro.boss_flat()
@@ -370,7 +437,13 @@ async def test_flat_turns_lamp_on(apo, apo_macro):
         ("hartmann", 50, None),
     ],
 )
-async def test_arc_lamps_wait_time_apo(apo, apo_macro, mode, elapsed, expected):
+async def test_arc_lamps_wait_time_apo(
+    apo: SimulatedAPO,
+    apo_macro: GotoFieldAPOMacro,
+    mode: str,
+    elapsed: int | None,
+    expected: int | None,
+):
     """For Hartmanns the lamps do not need to be fully warmed up."""
 
     if elapsed:
@@ -383,7 +456,9 @@ async def test_arc_lamps_wait_time_apo(apo, apo_macro, mode, elapsed, expected):
     assert waits == ([pytest.approx(expected)] if expected else [])
 
 
-async def test_flat_and_arcs(observatory, macro):
+async def test_flat_and_arcs(
+    observatory: SimulatedObservatory, macro: _GotoFieldBaseMacro
+):
     """The arc waits for the readout of the flat."""
 
     is_apo = observatory.actor.observatory == "APO"
@@ -403,7 +478,7 @@ async def test_flat_and_arcs(observatory, macro):
     assert observatory.sent.to("hartmann") == [f"collimate {collimate}"]
 
 
-async def test_arcs_wait_for_readout(apo, apo_macro):
+async def test_arcs_wait_for_readout(apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro):
     event = apo.sent.block("boss exposure readout")
     await apo.actor.helpers.boss.expose(apo.command, 1, read_async=True)
 
@@ -417,7 +492,9 @@ async def test_arcs_wait_for_readout(apo, apo_macro):
     assert await task is True
 
 
-async def test_hartmann_residuals(observatory, macro):
+async def test_hartmann_residuals(
+    observatory: SimulatedObservatory, macro: _GotoFieldBaseMacro
+):
     is_apo = observatory.actor.observatory == "APO"
     keyword = "sp1Residuals" if is_apo else "sp2Residuals"
     observatory.set("hartmann", keyword, 10, 5.0, "Adjust")
@@ -426,10 +503,10 @@ async def test_hartmann_residuals(observatory, macro):
     assert "Please adjust the blue ring" in observatory.messages("error")[-1]
 
 
-async def test_arc_lamps_not_on_yet(apo, apo_macro):
+async def test_arc_lamps_not_on_yet(apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro):
     """Waits the full warm-up time if a lamp is commanded on but is not on yet."""
 
-    warmup = apo.actor.helpers.lamps.WARMUP["HgCd"]
+    warmup = LampsHelperAPO.WARMUP["HgCd"]
 
     apo.set_lamp("Ne", True, elapsed=1000)
     apo.set_lamp("HgCd", True, on=False, elapsed=1000)
@@ -445,7 +522,9 @@ async def test_arc_lamps_not_on_yet(apo, apo_macro):
 
 @pytest.mark.parametrize("stage", ["boss_arcs", "boss_hartmann"])
 @pytest.mark.parametrize("lamp", ["HgCd", "Ne"])
-async def test_arc_lamp_does_not_turn_on(apo, apo_macro, stage, lamp):
+async def test_arc_lamp_does_not_turn_on(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro, stage: str, lamp: str
+):
     """Fails without taking the arc, and turns off the lamps."""
 
     apo.sent.on(
@@ -463,7 +542,9 @@ async def test_arc_lamp_does_not_turn_on(apo, apo_macro, stage, lamp):
 
 
 @pytest.mark.parametrize("mode,warmup", [("arcs", 20), ("hartmann", 10)])
-async def test_arc_lamp_turns_on_late(apo, apo_macro, mode, warmup):
+async def test_arc_lamp_turns_on_late(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro, mode: str, warmup: int
+):
     """Waits for the warm-up after the lamp has turned on."""
 
     apo.set_lamp("HgCd", True, elapsed=1000)
@@ -482,7 +563,9 @@ async def test_arc_lamp_turns_on_late(apo, apo_macro, mode, warmup):
 
 
 @pytest.mark.parametrize("mode", ["flat", "arcs"])
-async def test_lamps_bypassed(apo, apo_macro, mode):
+async def test_lamps_bypassed(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro, mode: str
+):
     """The lamps are not checked if they are bypassed."""
 
     apo.actor.helpers.bypasses.add("lamps")
@@ -493,14 +576,18 @@ async def test_lamps_bypassed(apo, apo_macro, mode):
     assert not any(st[1] for st in apo.actor.helpers.lamps.list_status().values())
 
 
-async def test_lamps_stage_without_calibrations(apo, apo_macro):
+async def test_lamps_stage_without_calibrations(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro
+):
     apo_macro.reset(apo.command, ["lamps"])
     await apo_macro.lamps()
     assert apo.sent == []
 
 
 @pytest.mark.parametrize("stage,cal", [("boss_flat", "ff"), ("boss_hartmann", "Ne")])
-async def test_lamps_stage(apo, apo_macro, stage, cal):
+async def test_lamps_stage(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro, stage: str, cal: str
+):
     apo_macro.reset(apo.command, ["lamps", stage])
     await apo_macro.lamps()
     await apo.clock.settle()
@@ -508,7 +595,7 @@ async def test_lamps_stage(apo, apo_macro, stage, cal):
     assert apo.actor.helpers.lamps.list_status()[cal][0]
 
 
-async def test_acquire(observatory, macro):
+async def test_acquire(observatory: SimulatedObservatory, macro: _GotoFieldBaseMacro):
     assert await _run(observatory, macro, ["acquire"]) is True
 
     observatory_name = observatory.actor.observatory
@@ -520,7 +607,12 @@ async def test_acquire(observatory, macro):
 
 
 @pytest.mark.parametrize("rms,succeeds", [(1.2, True), (5.0, False)])
-async def test_acquire_target_not_reached(observatory, macro, rms, succeeds):
+async def test_acquire_target_not_reached(
+    observatory: SimulatedObservatory,
+    macro: _GotoFieldBaseMacro,
+    rms: float,
+    succeeds: bool,
+):
     """Continues if the target RMS is not reached but it is good enough."""
 
     observatory.sent.fail("cherno acquire")
@@ -529,7 +621,9 @@ async def test_acquire_target_not_reached(observatory, macro, rms, succeeds):
     assert await _run(observatory, macro, ["acquire"]) is succeeds
 
 
-async def test_already_guiding(observatory, macro):
+async def test_already_guiding(
+    observatory: SimulatedObservatory, macro: _GotoFieldBaseMacro
+):
     observatory.set_guider(2)
 
     assert await _run(observatory, macro, ["acquire", "guide"]) is True
@@ -537,7 +631,7 @@ async def test_already_guiding(observatory, macro):
     assert observatory.sent.to("cherno") == ["offset"]
 
 
-async def test_guide_apo_reslews(apo, apo_macro):
+async def test_guide_apo_reslews(apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro):
     """If the telescope has not been slewed we need to do it before guiding."""
 
     await _run(apo, apo_macro, ["guide"])
@@ -547,14 +641,14 @@ async def test_guide_apo_reslews(apo, apo_macro):
     assert "mcp ffs.open" in apo.sent
 
 
-async def test_guide_apo_not_tracking(apo, apo_macro):
+async def test_guide_apo_not_tracking(apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro):
     apo.set("tcc", "axisCmdState", "Tracking", "Tracking", "Halted")
 
     assert await _run(apo, apo_macro, ["guide"]) is False
     assert "Axes must be tracking" in apo.messages("error")[-1]
 
 
-async def test_guider_offset(apo, apo_macro):
+async def test_guider_offset(apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro):
     await apo_macro._set_guider_offset()
     assert apo.sent == []
 
@@ -563,7 +657,9 @@ async def test_guider_offset(apo, apo_macro):
     assert apo.sent == ["cherno offset 1 2 3"]
 
 
-async def test_cleanup_reads_pending_exposure(apo, apo_macro):
+async def test_cleanup_reads_pending_exposure(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro
+):
     apo.sent.block("boss exposure readout").set()
     apo_macro.reset(apo.command, ["boss_arcs"])
 
@@ -579,14 +675,18 @@ async def test_cleanup_reads_pending_exposure(apo, apo_macro):
     assert not apo.actor.helpers.boss.readout_pending
 
 
-async def test_cleanup_turns_lamps_off_after_failure(apo, apo_macro):
+async def test_cleanup_turns_lamps_off_after_failure(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro
+):
     apo.sent.fail("boss exposure arc")
 
     assert await _run(apo, apo_macro, ["boss_arcs"]) is False
     assert not any(lamp[0] for lamp in apo.actor.helpers.lamps.list_status().values())
 
 
-async def test_cleanup_cancels_lamps_task(apo, apo_macro):
+async def test_cleanup_cancels_lamps_task(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro
+):
     apo_macro._lamps_task = asyncio.create_task(asyncio.Event().wait())
 
     await apo_macro.cleanup()
@@ -594,14 +694,16 @@ async def test_cleanup_cancels_lamps_task(apo, apo_macro):
     assert apo_macro._lamps_task.cancelled()
 
 
-async def test_cleanup_turns_off_lamps_turning_on(apo, apo_macro):
+async def test_cleanup_turns_off_lamps_turning_on(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro
+):
     apo.set_lamp("HgCd", True, on=False)
 
     await apo_macro.cleanup()
     assert "mcp hgcd_off" in apo.sent
 
 
-async def test_not_implemented(apo, apo_macro):
+async def test_not_implemented(apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro):
     macro = _GotoFieldBaseMacro()
     macro.reset(apo.command)
 
@@ -615,7 +717,7 @@ async def test_not_implemented(apo, apo_macro):
             await coro
 
 
-async def test_cancel_goto_field(apo, apo_macro):
+async def test_cancel_goto_field(apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro):
     """Cancelling the macro stops at the current stage and turns off the lamps."""
 
     apo.sent.block("jaeger fvc loop")
@@ -632,7 +734,9 @@ async def test_cancel_goto_field(apo, apo_macro):
     assert apo.sent.to("boss") == []
 
 
-async def test_lco_ensure_lamps_waits_for_task(lco, lco_macro):
+async def test_lco_ensure_lamps_waits_for_task(
+    lco: SimulatedLCO, lco_macro: GotoFieldLCOMacro
+):
     waited = []
 
     async def task():
@@ -645,7 +749,7 @@ async def test_lco_ensure_lamps_waits_for_task(lco, lco_macro):
     assert lco.sent.to("lcolamps") == ["on HeAr", "on Ne"]
 
 
-async def test_boss_exposure_fails(apo, apo_macro):
+async def test_boss_exposure_fails(apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro):
     apo.set("boss", "exposureState", "INTEGRATING", 100.0, 50.0)
     apo_macro.reset(apo.command, ["boss_flat"])
 
@@ -654,7 +758,9 @@ async def test_boss_exposure_fails(apo, apo_macro):
 
 
 @pytest.mark.parametrize("halts,wait", [(True, 1), (False, 5)])
-async def test_slew_apo_waits_until_halted(apo, apo_macro, halts, wait):
+async def test_slew_apo_waits_until_halted(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro, halts: bool, wait: int
+):
     """Slews when the axes have halted, or after the timeout."""
 
     if halts:
@@ -674,8 +780,9 @@ async def test_slew_apo_waits_until_halted(apo, apo_macro, halts, wait):
     assert apo.sent.index("tcc axis stop rot") < apo.sent.index("jaeger fvc loop")
 
 
-async def test_cleanup_lco_does_not_wait(lco):
+async def test_cleanup_lco_does_not_wait(lco: SimulatedLCO):
     macro = lco.actor.helpers.macros["goto_field"]
+    assert isinstance(macro, _GotoFieldBaseMacro)
     macro.reset(lco.command, ["guide"])
     lco.clock.sleeps.clear()
 

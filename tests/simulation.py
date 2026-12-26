@@ -11,12 +11,13 @@ from __future__ import annotations
 import asyncio
 import time
 from types import SimpleNamespace
-from unittest.mock import DEFAULT
+from unittest.mock import DEFAULT, NonCallableMock
 
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from clu import Command, CommandStatus
 
+from hal.actor import HALActor
 from hal.exceptions import HALError, MacroError
 from hal.helpers import HALHelper
 from hal.macros import Macro
@@ -27,13 +28,28 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
-    from hal.actor import HALActor
+    from clu.testing import MockReplyList
+
+    from hal.helpers.jaeger import Configuration
 
 
 def set_key(actor: HALActor, model: str, key: str, *value: Any):
     """Updates a keyword as if it had been received from Tron."""
 
     actor.models[model][key].value = list(value)
+
+
+def as_mock(obj: Any) -> Any:
+    """Checks that an attribute has been mocked and returns it without its real type."""
+
+    assert isinstance(obj, NonCallableMock)
+    return obj
+
+
+class MockedActor(HALActor):
+    """The type of the actor returned by ``setup_test_actor``. Only for annotations."""
+
+    mock_replies: MockReplyList
 
 
 class Clock:
@@ -52,7 +68,7 @@ class Clock:
         lamps_time = SimpleNamespace(time=lambda: self.now)
         mocker.patch("hal.helpers.lamps.time", lamps_time)
 
-    async def sleep(self, delay: float, *_):
+    async def sleep(self, delay: float, *args: Any):
         """Advances the clock and yields to the event loop."""
 
         self.sleeps.append(delay)
@@ -96,7 +112,7 @@ class SentCommands(list[str]):
         command.set_status(status)
         self._results[prefix] = command
 
-    def reply(self, prefix: str, **message):
+    def reply(self, prefix: str, **message: Any):
         """Sets the reply to the commands that start with ``prefix``."""
 
         command: Any = Command()
@@ -120,10 +136,14 @@ class SentCommands(list[str]):
 
         return [cmd.split(" ", 1)[1] for cmd in self if cmd.split()[0] == actor]
 
-    async def _from_helper(self, _, target: str, command_string: str, *args, **kwargs):
+    async def _from_helper(
+        self, _: Any, target: str, command_string: str, *args: Any, **kwargs: Any
+    ):
         return await self._send(HALError, target, command_string, *args, **kwargs)
 
-    async def _from_macro(self, target: str, command_string: str, *args, **kwargs):
+    async def _from_macro(
+        self, target: str, command_string: str, *args: Any, **kwargs: Any
+    ):
         return await self._send(MacroError, target, command_string, *args, **kwargs)
 
     async def _send(
@@ -132,7 +152,7 @@ class SentCommands(list[str]):
         target: str,
         command_string: str,
         raise_on_fail: bool = True,
-        **kwargs,
+        **kwargs: Any,
     ):
         full_command = f"{target} {command_string}"
 
@@ -168,7 +188,7 @@ class SentCommands(list[str]):
 class SimulatedObservatory:
     """Keywords and responses common to both observatories."""
 
-    def __init__(self, actor: HALActor, sent_commands: SentCommands, clock: Clock):
+    def __init__(self, actor: MockedActor, sent_commands: SentCommands, clock: Clock):
         self.actor = actor
         self.sent = sent_commands
         self.clock = clock
@@ -187,12 +207,20 @@ class SimulatedObservatory:
         self.sent.on("cherno guide", lambda: self.set_guider(2))
         self.sent.on("cherno stop", lambda: self.set_guider(1))
 
+    @property
+    def configuration(self) -> Configuration:
+        """The current configuration. Fails if there is none."""
+
+        configuration = self.actor.helpers.jaeger.configuration
+        assert configuration is not None
+
+        return configuration
+
     async def start(self):
         """Processes the initial keywords."""
 
         await self.clock.settle()
-        # setup_test_actor() adds mock_replies to the actor.
-        self.actor.mock_replies.clear()  # ty: ignore[missing-attribute]
+        self.actor.mock_replies.clear()
 
     @staticmethod
     def configuration_loaded(
@@ -226,9 +254,7 @@ class SimulatedObservatory:
     def messages(self, keyword: str):
         """Returns the values of a keyword output by the actor."""
 
-        # setup_test_actor() adds mock_replies to the actor.
-        replies = self.actor.mock_replies  # ty: ignore[missing-attribute]
-
+        replies = self.actor.mock_replies
         return [rep[keyword] for rep in replies if keyword in rep]
 
 
@@ -237,7 +263,7 @@ class SimulatedAPO(SimulatedObservatory):
 
     LAMPS: ClassVar[list[str]] = ["ff", "HgCd", "Ne"]
 
-    def __init__(self, actor: HALActor, sent_commands: SentCommands, clock: Clock):
+    def __init__(self, actor: MockedActor, sent_commands: SentCommands, clock: Clock):
         super().__init__(actor, sent_commands, clock)
 
         self.sent.durations["boss exposure readout"] = 10
@@ -295,7 +321,7 @@ class SimulatedLCO(SimulatedObservatory):
 
     LAMPS: ClassVar[list[str]] = ["TCS_FF", "HeAr", "Ne"]
 
-    def __init__(self, actor: HALActor, sent_commands: SentCommands, clock: Clock):
+    def __init__(self, actor: MockedActor, sent_commands: SentCommands, clock: Clock):
         super().__init__(actor, sent_commands, clock)
 
         self.sent.durations["yao read"] = 10

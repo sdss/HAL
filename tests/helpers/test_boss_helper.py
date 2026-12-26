@@ -21,19 +21,26 @@ from hal.exceptions import HALError
 
 
 if TYPE_CHECKING:
-    from hal.actor.actor import HALActor
+    from typing import Any
+
+    from ..simulation import (
+        MockedActor,
+        SimulatedAPO,
+        SimulatedLCO,
+        SimulatedObservatory,
+    )
 
 
-async def sleeper(*args, **kwargs):
+async def sleeper(*args: Any, **kwargs: Any):
     await asyncio.sleep(1)
 
 
 class MockKey:
-    def __init__(self, value):
+    def __init__(self, value: Any):
         self.value = value if isinstance(value, (list, tuple)) else [value]
 
 
-async def test_is_exposing(actor: HALActor, monkeypatch: pytest.MonkeyPatch):
+async def test_is_exposing(actor: MockedActor, monkeypatch: pytest.MonkeyPatch):
     boss_helper = actor.helpers.boss
 
     monkeypatch.setitem(actor.models["boss"], "exposureState", MockKey("idle"))
@@ -43,7 +50,7 @@ async def test_is_exposing(actor: HALActor, monkeypatch: pytest.MonkeyPatch):
 
 
 async def test_time_remaining(
-    actor: HALActor,
+    actor: MockedActor,
     monkeypatch: pytest.MonkeyPatch,
     mocker: pytest_mock.MockerFixture,
 ):
@@ -79,7 +86,9 @@ async def test_time_remaining(
         ("PREREADING", True, False, True),
     ],
 )
-async def test_exposure_state_apo(apo, state, reading_ok, is_exposing, is_reading):
+async def test_exposure_state_apo(
+    apo: SimulatedAPO, state: str, reading_ok: bool, is_exposing: bool, is_reading: bool
+):
     boss = apo.actor.helpers.boss
     apo.set("boss", "exposureState", state, 0.0, 0.0)
 
@@ -100,12 +109,14 @@ async def test_exposure_state_apo(apo, state, reading_ok, is_exposing, is_readin
         (["FETCHING"], False, True),
     ],
 )
-async def test_is_exposing_lco(lco, state, reading_ok, is_exposing):
+async def test_is_exposing_lco(
+    lco: SimulatedLCO, state: list[str], reading_ok: bool, is_exposing: bool
+):
     lco.set("yao", "sp2_status_names", *state)
     assert lco.actor.helpers.boss.is_exposing(reading_ok=reading_ok) is is_exposing
 
 
-async def test_is_reading_lco(lco):
+async def test_is_reading_lco(lco: SimulatedLCO):
     boss = lco.actor.helpers.boss
 
     for state in ["READING", "FETCHING"]:
@@ -117,12 +128,12 @@ async def test_is_reading_lco(lco):
 
 
 @pytest.mark.parametrize("state", ["IDLE", "EXPOSING"])
-async def test_is_reading_lco_not_reading(lco, state):
+async def test_is_reading_lco_not_reading(lco: SimulatedLCO, state: str):
     lco.set("yao", "sp2_status_names", state)
     assert not lco.actor.helpers.boss.is_reading()
 
 
-async def test_exposure_state_unknown(observatory):
+async def test_exposure_state_unknown(observatory: SimulatedObservatory):
     boss = observatory.actor.helpers.boss
     if observatory.actor.observatory == "APO":
         observatory.set("boss", "exposureState", None, None, None)
@@ -145,7 +156,9 @@ async def test_exposure_state_unknown(observatory):
         ),
     ],
 )
-async def test_expose_apo(apo, kwargs, expected, time_limit):
+async def test_expose_apo(
+    apo: SimulatedAPO, kwargs: dict[str, Any], expected: str, time_limit: int
+):
     await apo.actor.helpers.boss.expose(apo.command, **kwargs)
 
     assert apo.sent == [f"boss {expected}"]
@@ -164,14 +177,16 @@ async def test_expose_apo(apo, kwargs, expected, time_limit):
         ),
     ],
 )
-async def test_expose_lco(lco, kwargs, expected, time_limit):
+async def test_expose_lco(
+    lco: SimulatedLCO, kwargs: dict[str, Any], expected: str, time_limit: int
+):
     await lco.actor.helpers.boss.expose(lco.command, **kwargs)
 
     assert lco.sent == [f"yao {expected}"]
     assert lco.sent.kwargs[0]["time_limit"] == time_limit
 
 
-async def test_expose_read_async(observatory):
+async def test_expose_read_async(observatory: SimulatedObservatory):
     boss = observatory.actor.helpers.boss
 
     is_apo = observatory.actor.observatory == "APO"
@@ -196,14 +211,14 @@ async def test_expose_read_async(observatory):
     assert observatory.sent == [exposure, readout]
 
 
-async def test_expose_already_exposing(apo):
+async def test_expose_already_exposing(apo: SimulatedAPO):
     apo.set("boss", "exposureState", "INTEGRATING", 100.0, 50.0)
 
     with pytest.raises(HALError, match="The camera is exposing"):
         await apo.actor.helpers.boss.expose(apo.command, 10)
 
 
-async def test_expose_while_reading_lco(lco):
+async def test_expose_while_reading_lco(lco: SimulatedLCO):
     """The controller rejects exposures while reading."""
 
     lco.set("yao", "sp2_status_names", "READING")
@@ -213,7 +228,7 @@ async def test_expose_while_reading_lco(lco):
     assert lco.sent == []
 
 
-async def test_abort_while_reading_lco(lco):
+async def test_abort_while_reading_lco(lco: SimulatedLCO):
     """Aborting while reading would lose the exposure."""
 
     lco.set("yao", "sp2_status_names", "READING")
@@ -222,7 +237,7 @@ async def test_abort_while_reading_lco(lco):
     assert lco.sent == []
 
 
-async def test_readout_nothing_pending(apo):
+async def test_readout_nothing_pending(apo: SimulatedAPO):
     boss = apo.actor.helpers.boss
     await boss.expose(apo.command, 10)
 
@@ -230,7 +245,7 @@ async def test_readout_nothing_pending(apo):
         await boss.readout(apo.command)
 
 
-async def test_clear_readout(apo):
+async def test_clear_readout(apo: SimulatedAPO):
     boss = apo.actor.helpers.boss
     apo.sent.block("boss exposure readout")
 
@@ -242,7 +257,9 @@ async def test_clear_readout(apo):
 
 
 @pytest.mark.parametrize("previous_async", [False, True])
-async def test_readout_after_expose_without_readout(observatory, previous_async):
+async def test_readout_after_expose_without_readout(
+    observatory: SimulatedObservatory, previous_async: bool
+):
     boss = observatory.actor.helpers.boss
 
     if previous_async:
@@ -266,7 +283,7 @@ async def test_readout_after_expose_without_readout(observatory, previous_async)
     assert observatory.sent.kwargs[-1]["time_limit"] == (107 if is_apo else 60)
 
 
-async def test_expose_fails_stops_timer(apo):
+async def test_expose_fails_stops_timer(apo: SimulatedAPO):
     boss = apo.actor.helpers.boss
 
     apo.sent.fail("boss exposure")
@@ -281,7 +298,9 @@ async def test_expose_fails_stops_timer(apo):
 
 
 @pytest.mark.parametrize("fails", [True, False])
-async def test_async_readout_failure_is_reported(observatory, fails):
+async def test_async_readout_failure_is_reported(
+    observatory: SimulatedObservatory, fails: bool
+):
     boss = observatory.actor.helpers.boss
     is_apo = observatory.actor.observatory == "APO"
     readout = "boss exposure readout" if is_apo else "yao read"
@@ -300,7 +319,7 @@ async def test_async_readout_failure_is_reported(observatory, fails):
         assert "BOSS readout failed" in errors[0]
 
 
-async def test_async_readout_cancelled(apo):
+async def test_async_readout_cancelled(apo: SimulatedAPO):
     boss = apo.actor.helpers.boss
     apo.sent.block("boss exposure readout")
     await boss.expose(apo.command, 10, read_async=True)
@@ -314,7 +333,7 @@ async def test_async_readout_cancelled(apo):
     assert apo.messages("error") == []
 
 
-async def test_abort(observatory):
+async def test_abort(observatory: SimulatedObservatory):
     boss = observatory.actor.helpers.boss
 
     assert await boss.abort(observatory.command) is True
