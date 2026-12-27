@@ -349,13 +349,13 @@ async def test_open_shutter_early(apo: SimulatedAPO):
     apogee.open_shutter_early(apo.command)
     apogee.open_shutter_early(apo.command)  # Does nothing
     await apo.clock.settle()
-    assert apo.sent == ["jaeger ieb status", "apogee shutter open"]
+    assert apo.sent == ["apogee shutter open"]
 
     # Already open
     apo.set("apogee", "shutterLimitSwitch", True, False)
     apogee.open_shutter_early(apo.command)
     await apo.clock.settle()
-    assert len(apo.sent) == 2
+    assert len(apo.sent) == 1
 
 
 async def test_open_shutter_early_lco(lco: SimulatedLCO):
@@ -371,9 +371,6 @@ async def test_open_shutter_early_lco(lco: SimulatedLCO):
         ("on", "some lamps are on"),
         ("partial", "some lamps are on"),
         ("unknown", "Failed getting"),
-        ("led", "FBI LEDs are not off"),
-        ("led_unknown", "FBI LEDs is unknown"),
-        ("led_fails", "failed"),
         ("gang", "gang connector is not at the cart"),
         ("exposing", "APOGEE is exposing"),
         ("exposing_unknown", "Unknown APOGEE exposure state"),
@@ -392,12 +389,6 @@ async def test_open_shutter_early_not_safe(
         apo.set("mcp", "NeLamp", 0, 0, 1, 0)
     elif reason == "unknown":
         apo.set("mcp", "HgCdLamp", None, None, None, None)
-    elif reason == "led":
-        apo.sent.reply("jaeger ieb status", fbi_led=[0.0, 5.0])
-    elif reason == "led_unknown":
-        apo.sent.reply("jaeger ieb status", other=[1])
-    elif reason == "led_fails":
-        apo.sent.fail("jaeger ieb status")
     elif reason == "gang":
         apogee.gang_helper.flag = APOGEEGang.AT_PODIUM
     elif reason == "exposing":
@@ -434,12 +425,17 @@ async def test_close_cancels_early_open(apo: SimulatedAPO, sent: bool):
     apogee = apo.actor.helpers.apogee
     apo.set("apogee", "shutterLimitSwitch", False, True)
 
-    event = apo.sent.block("apogee shutter open" if sent else "jaeger ieb status")
+    event = apo.sent.block("apogee shutter open")
+    if not sent:
+        apo.set_lamp("Ne", False, on=True)
     apogee.open_shutter_early(apo.command)
-    await apo.clock.settle()
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert ("shutter open" in apo.sent.to("apogee")) is sent
 
     await apogee.shutter(apo.command, open=False)
     event.set()
+    apo.set_lamp("Ne", False)
     await apo.clock.settle()
 
     # Always sent because the shutter may be opening.

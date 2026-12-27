@@ -569,6 +569,29 @@ async def test_shutter_opens_during_acquisition(
     assert apo.sent.to("apogee")[-1] == "shutter open"
 
 
+async def test_shutter_opens_before_ffs(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro
+):
+    """The acquisition does not start until the FFS are open but the shutter opens."""
+
+    apo.set_ffs("01")
+    event = apo.sent.block("mcp ffs.open")
+
+    task = asyncio.create_task(
+        _run(apo, apo_macro, ["acquire"], open_apogee_shutter=True)
+    )
+    for _ in range(5):
+        await apo.clock.settle()
+
+    assert "mcp ffs.open" in apo.sent
+    assert "apogee shutter open" in apo.sent
+    assert not any(sent.startswith("cherno acquire") for sent in apo.sent)
+
+    event.set()
+    assert await task is True
+    assert any(sent.startswith("cherno acquire") for sent in apo.sent)
+
+
 @pytest.mark.parametrize("fails", [True, False])
 async def test_reconfigure_waits_until_folded(
     apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro, fails: bool

@@ -161,13 +161,13 @@ class APOGEEHelper(SpectrographHelper):
             )
 
     async def _open_shutter_if_safe(self, command: HALCommandType):
-        """Opens the cold shutter after checking the lamps, LEDs, and gang connector."""
+        """Opens the cold shutter after checking the lamps and the gang connector."""
 
         try:
             if self.get_shutter_position("apogee") is True:
                 return
 
-            await self._check_safe_to_open(command)
+            await self._check_safe_to_open()
 
             command.info("Opening the APOGEE shutter before exposing.")
             await self.shutter(command, open=True, shutter="apogee")
@@ -175,17 +175,12 @@ class APOGEEHelper(SpectrographHelper):
             # The command may be done by now.
             self.actor.write("w", text=f"APOGEE shutter not opened early: {err}")
 
-    async def _check_safe_to_open(self, command: HALCommandType):
-        """Raises an error if light other than the sky can reach the detectors."""
+    async def _check_safe_to_open(self):
+        """Raises an error if light other than the sky can reach the detectors.
 
-        led_command = await self._send_command(command, "jaeger", "ieb status")
-        try:
-            fbi_leds = [float(led) for led in led_command.replies.get("fbi_led")[:2]]
-        except (KeyError, TypeError, ValueError):
-            raise HALError("the state of the FBI LEDs is unknown.")
+        The FBI LEDs are not checked because they are too faint to affect APOGEE.
 
-        if any(led > 0.1 for led in fbi_leds):
-            raise HALError("the FBI LEDs are not off.")
+        """
 
         # The lamps may still be turning off after the calibrations.
         lamps = self.actor.helpers.lamps

@@ -317,11 +317,12 @@ class _GotoFieldBaseMacro(Macro):
             self.command.info("Already guiding.")
             return
 
-        await self._guide_preconditions("acquire")
-
         # Set by the auto-pilot, which closes the shutter if the exposures do not start.
+        # This waits in the background for the lamps to be off, while the FFS open.
         if self.config["open_apogee_shutter"]:
             self.helpers.apogee.open_shutter_early(self.command)
+
+        await self._guide_preconditions("acquire")
 
         acquisition_config = self.config["acquisition"][self.observatory]
 
