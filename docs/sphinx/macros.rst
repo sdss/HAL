@@ -62,6 +62,8 @@ The following diagram shows the stages in the `.GotoFieldMacro` macro. Note that
     :width: 60%
     :align: center
 
+At APO the BOSS arc is commanded ``arc_lead_time`` seconds before the lamps are warm, since the ICC flushes the CCDs for about 14 seconds before opening the shutter.
+
 .. _macro-expose:
 
 Expose

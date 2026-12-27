@@ -16,6 +16,8 @@
   * Check if the guider has converged every 0.5 seconds instead of every 5 seconds.
   * If preloading a design fails, the auto-pilot tries again if there is enough time left in the exposure.
   * Do not block the actor while inserting the overheads in the database.
+* Reduce the overheads at APO by changing how some operations are performed:
+  * The BOSS arc is commanded `macros.goto_field.arc_lead_time` seconds (12 by default) before the lamps are warm, so that the CCDs flush during the warm-up. The shutter opens after the warm-up.
 
 ### 🔧 Fixed
 

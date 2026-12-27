@@ -610,6 +610,11 @@ class GotoFieldAPOMacro(_GotoFieldBaseMacro):
                     wait_lamp = LampsHelperAPO.WARMUP[lamp] - elapsed
                     wait = max(wait, wait_lamp)
 
+            # BOSS flushes before opening the shutter, so the arc can be commanded
+            # before the lamps are warm.
+            lead_time = self._get_arc_lead_time(mode)
+            wait = max(wait - lead_time, 0)
+
             if wait > 0:
                 # We don't want to await the tasks, because in some cases we are
                 # waiting less time than the full warm up time.
@@ -618,8 +623,40 @@ class GotoFieldAPOMacro(_GotoFieldBaseMacro):
 
             await self._check_arc_lamps(mode, waited=wait)
 
+            if lead_time > 0:
+                await self._wait_arc_lamps_warm(lead_time)
+
         # Ensure FFS have fully closed.
         await close_ffs
+
+    def _get_arc_lead_time(self, mode: str) -> float:
+        """Returns how long before the lamps are warm the arc can be commanded."""
+
+        if mode != "arcs":
+            return 0
+
+        return (self.config["arc_lead_time"] or {}).get(self.observatory) or 0
+
+    async def _wait_arc_lamps_warm(self, lead_time: float):
+        """Waits until ``lead_time`` seconds before the arc lamps are warm.
+
+        Lamps take some time to turn on after being commanded, so the time that we have
+        already waited may not be enough.
+
+        """
+
+        assert isinstance(self.helpers.lamps, LampsHelperAPO)
+
+        if self.helpers.lamps.bypassed:
+            return
+
+        status = self.helpers.lamps.list_status()
+        remaining = max(
+            LampsHelperAPO.WARMUP[lamp] - status[lamp][2] for lamp in ["HgCd", "Ne"]
+        )
+
+        if remaining > lead_time:
+            await asyncio.sleep(remaining - lead_time)
 
     async def _check_arc_lamps(self, mode: str, waited: float):
         """Checks that the arc lamps are on. Fails if they do not turn on.
@@ -648,6 +685,7 @@ class GotoFieldAPOMacro(_GotoFieldBaseMacro):
             warmup = 10
         else:
             warmup = max(LampsHelperAPO.WARMUP[lamp] for lamp in lamps_off)
+            warmup = max(warmup - self._get_arc_lead_time(mode), 0)
 
         self.command.info(f"Waiting {warmup} seconds for the lamps to warm-up.")
         await asyncio.sleep(warmup)

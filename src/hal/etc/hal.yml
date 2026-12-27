@@ -63,6 +63,11 @@ macros:
     arc_time:
       APO: 4
       LCO: 45
+    # Command the arc this many seconds before the lamps are warm. BOSS flushes first
+    # and at APO it opens the shutter 14 s after the command. Must be shorter than that.
+    arc_lead_time:
+      APO: 12
+      LCO: 0
     flat_time:
       APO: 25
       LCO: 100

@@ -432,8 +432,8 @@ async def test_flat_turns_lamp_on(apo: SimulatedAPO, apo_macro: GotoFieldAPOMacr
     "mode,elapsed,expected",
     [
         ("hartmann", None, 10),
-        ("arcs", None, 108),
-        ("arcs", 50, 58),
+        ("arcs", None, 96),
+        ("arcs", 50, 46),
         ("hartmann", 50, None),
     ],
 )
@@ -444,7 +444,11 @@ async def test_arc_lamps_wait_time_apo(
     elapsed: int | None,
     expected: int | None,
 ):
-    """For Hartmanns the lamps do not need to be fully warmed up."""
+    """For Hartmanns the lamps do not need to be fully warmed up.
+
+    The arcs are commanded before the lamps are warm, since BOSS flushes first.
+
+    """
 
     if elapsed:
         apo.set_lamp("HgCd", True, elapsed=elapsed)
@@ -453,6 +457,9 @@ async def test_arc_lamps_wait_time_apo(
     await apo_macro._ensure_lamps(mode)
 
     waits = [sleep for sleep in apo.clock.sleeps if sleep > 5]
+    if elapsed is None and mode == "arcs":
+        # The simulated lamps do not turn on until the end of the first wait.
+        waits = waits[:1]
     assert waits == ([pytest.approx(expected)] if expected else [])
 
 
@@ -506,7 +513,7 @@ async def test_hartmann_residuals(
 async def test_arc_lamps_not_on_yet(apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro):
     """Waits the full warm-up time if a lamp is commanded on but is not on yet."""
 
-    warmup = LampsHelperAPO.WARMUP["HgCd"]
+    warmup = LampsHelperAPO.WARMUP["HgCd"] - 12
 
     apo.set_lamp("Ne", True, elapsed=1000)
     apo.set_lamp("HgCd", True, on=False, elapsed=1000)
@@ -518,6 +525,36 @@ async def test_arc_lamps_not_on_yet(apo: SimulatedAPO, apo_macro: GotoFieldAPOMa
 
     await task
     assert max(apo.clock.sleeps) == warmup
+
+
+@pytest.mark.parametrize("lead_time,expected", [({"APO": 12}, 8), (None, 20)])
+@pytest.mark.parametrize("delay", [0, 3])
+async def test_arc_flush_during_warmup(
+    apo: SimulatedAPO,
+    apo_macro: GotoFieldAPOMacro,
+    lead_time: dict[str, float] | None,
+    expected: float,
+    delay: int,
+):
+    """The arc starts before Ne is warm, but not if the lamp has just turned on."""
+
+    apo.set_lamp("HgCd", True, elapsed=1000)
+
+    # The lamp takes some time to turn on after being commanded.
+    apo.sent.durations["mcp ne_on"] = delay
+
+    command_time: list[float] = []
+    apo.sent.on("boss exposure arc", lambda: command_time.append(apo.clock.now))
+    apo_macro.reset(apo.command, ["lamps", "boss_arcs"])
+    apo_macro.config["arc_lead_time"] = lead_time
+
+    await apo_macro.lamps()
+    await apo_macro.boss_arcs()
+
+    on_time = apo.actor.models["mcp"]["NeLamp"].last_seen
+    assert command_time[0] - on_time >= expected
+    if delay == 0:  # Concurrent sleeps add up in the simulated clock.
+        assert command_time[0] - on_time < expected + 4
 
 
 @pytest.mark.parametrize("stage", ["boss_arcs", "boss_hartmann"])
@@ -541,7 +578,7 @@ async def test_arc_lamp_does_not_turn_on(
     assert not any(st[0] for st in apo.actor.helpers.lamps.list_status().values())
 
 
-@pytest.mark.parametrize("mode,warmup", [("arcs", 20), ("hartmann", 10)])
+@pytest.mark.parametrize("mode,warmup", [("arcs", 8), ("hartmann", 10)])
 async def test_arc_lamp_turns_on_late(
     apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro, mode: str, warmup: int
 ):
