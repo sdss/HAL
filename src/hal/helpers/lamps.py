@@ -70,6 +70,19 @@ class LampsHelperAPO(HALHelper):
 
         await asyncio.gather(*tasks)
 
+    def are_all_off(self) -> bool:
+        """Returns `True` if all the lamps are commanded off and completely off.
+
+        Raises an error if the state of any of the lamps is unknown.
+
+        """
+
+        # A lamp with only some of its elements on is not off.
+        return not any(
+            status[0] or any(self.actor.models["mcp"][f"{lamp}Lamp"].value)
+            for lamp, status in self.list_status().items()
+        )
+
     def list_status(self) -> dict[str, tuple[bool, bool, float, bool]]:
         """Returns a dictionary with the state of the lamps.
 

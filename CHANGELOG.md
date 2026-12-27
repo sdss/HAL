@@ -19,6 +19,7 @@
 * Reduce the overheads at APO by changing how some operations are performed:
   * The auto-pilot starts folding the robots when the exposures finish, while the APOGEE shutter closes and the next design loads. It only does it if the preloaded design needs to be reconfigured. Set `macros.auto_pilot.fold_after_expose` to disable it. `expose` fails if the robots have been folded and not reconfigured.
   * The BOSS arc is commanded `macros.goto_field.arc_lead_time` seconds (12 by default) before the lamps are warm, so that the CCDs flush during the warm-up. The shutter opens after the warm-up.
+  * The auto-pilot opens the APOGEE shutter during the acquisition, after checking that all the lamps and the FBI LEDs are off and that the gang connector is at the cartridge. The shutter is closed if the exposures do not start. Set `macros.auto_pilot.open_apogee_shutter_early` to disable it.
 
 ### 🔧 Fixed
 

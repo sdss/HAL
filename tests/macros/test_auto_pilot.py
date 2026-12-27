@@ -848,8 +848,9 @@ async def test_does_not_fold(
 
 
 async def test_does_not_fold_lco(observatory: SimulatedObservatory):
-    option = config["macros"]["auto_pilot"]["fold_after_expose"]
-    assert option == {"APO": True, "LCO": False}
+    config_ = config["macros"]["auto_pilot"]
+    for option in ["fold_after_expose", "open_apogee_shutter_early"]:
+        assert config_[option] == {"APO": True, "LCO": False}
 
 
 async def test_fold_error_closes_shutter(
@@ -861,3 +862,58 @@ async def test_fold_error_closes_shutter(
 
     assert apo.sent.to("apogee")[-1] == "shutter close"
     assert "Failed running tasks after exposing: error" in apo.actor.mock_replies
+
+
+async def test_opens_shutter_early(apo: SimulatedAPO, apo_macro: AutoPilotMacro):
+    """The shutter is opened during goto-field and not commanded again to expose."""
+
+    apo.set_guider(1)
+    await apo_macro.goto_field()
+
+    sent = apo.sent
+    assert sent.index("apogee shutter open") > sent.index("mcp hgcd_off")
+
+    apo.set_rms(1)
+    await apo_macro.expose()
+    await apo_macro._cancel_preload_task()
+
+    assert sent.count("apogee shutter open") == 1
+    assert sent.count("apogee shutter close") == 1
+
+
+async def test_opens_shutter_without_goto(apo: SimulatedAPO, apo_macro: AutoPilotMacro):
+    """The shutter is opened while waiting for the guider to converge."""
+
+    apo.set_rms(10)
+    task = asyncio.create_task(apo_macro.expose())
+    while "apogee shutter open" not in apo.sent:
+        await asyncio.sleep(0)
+    assert not apo.actor.helpers.macros["expose"].running
+
+    with pytest.raises(MacroError, match="Timed out waiting for guider"):
+        await task
+
+    # The exposures have not started so the shutter must be closed.
+    apo_macro.failed = True
+    await apo_macro.cleanup()
+    assert apo.sent.to("apogee") == ["shutter open", "shutter close"]
+
+
+async def test_goto_fails_closes_shutter(apo: SimulatedAPO, apo_macro: AutoPilotMacro):
+    apo.set_guider(1)
+    apo.sent.fail("cherno acquire")
+    apo.set_rms(10)
+
+    assert await apo_macro.run() is False
+    assert apo.actor.helpers.apogee.get_shutter_position() is False
+    assert apo.sent.to("apogee")[-1] == "shutter close"
+
+
+async def test_does_not_open_shutter_without_apogee(
+    apo: SimulatedAPO, apo_macro: AutoPilotMacro, mocker: MockerFixture
+):
+    mocker.patch.dict(config, {"enabled_instruments": ["boss"]})
+    await apo_macro.expose()
+    await apo_macro._cancel_preload_task()
+
+    assert apo.sent.to("apogee") == []

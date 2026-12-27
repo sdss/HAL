@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import enum
+from time import time
 
 from typing import TYPE_CHECKING
 
@@ -17,6 +18,7 @@ from hal import config
 from hal.exceptions import HALError
 
 from . import SpectrographHelper
+from .lamps import LampsHelperAPO
 
 
 if TYPE_CHECKING:
@@ -39,6 +41,12 @@ class APOGEEHelper(SpectrographHelper):
         # Task that closes the shutter when the current exposure finishes.
         self._close_shutter_task: asyncio.Task | None = None
 
+        # Task that opens the shutter before the expose macro starts.
+        self._open_shutter_task: asyncio.Task | None = None
+
+        # Prevents sending a command to the cold shutter while it is moving.
+        self._shutter_lock = asyncio.Lock()
+
     async def shutter(
         self,
         command: HALCommandType,
@@ -49,7 +57,7 @@ class APOGEEHelper(SpectrographHelper):
         """Opens/closes the shutter.
 
         Commanding the cold shutter cancels a close scheduled by
-        `.close_shutter_when_done`.
+        `.close_shutter_when_done`. Closing it also cancels `.open_shutter_early`.
 
         Parameters
         ----------
@@ -71,11 +79,31 @@ class APOGEEHelper(SpectrographHelper):
 
         """
 
-        position = "open" if open is True else "close"
+        if shutter != "apogee":
+            return await self._command_shutter(command, open, shutter, force)
+
+        # Do not let the shutter open after closing it. If the command to open it has
+        # already been sent we do not know the position of the shutter.
+        if open is False and self._cancel_early_open():
+            force = True
 
         # Do not trust the position if the scheduled task may be closing the shutter.
-        if shutter == "apogee" and self._cancel_scheduled_close():
+        if self._cancel_scheduled_close():
             force = True
+
+        async with self._shutter_lock:
+            return await self._command_shutter(command, open, shutter, force)
+
+    async def _command_shutter(
+        self,
+        command: HALCommandType,
+        open: bool,
+        shutter: str,
+        force: bool,
+    ):
+        """Sends the command to the shutter. See `.shutter`."""
+
+        position = "open" if open is True else "close"
 
         if force is False:
             current_position = self.get_shutter_position(shutter)
@@ -113,6 +141,80 @@ class APOGEEHelper(SpectrographHelper):
             raise ValueError(f"Invalid shutter {shutter}.")
 
         return shutter_command
+
+    def open_shutter_early(self, command: HALCommandType):
+        """Opens the cold shutter in the background, if it is safe to do so.
+
+        Meant to be used before the expose macro starts. If the shutter cannot be
+        opened this only reports why, since the expose macro does the same checks and
+        opens the shutter if it is still closed. The caller must close the shutter if
+        the exposures do not start.
+
+        """
+
+        if self.actor.observatory != "APO":
+            return
+
+        if self._open_shutter_task is None or self._open_shutter_task.done():
+            self._open_shutter_task = asyncio.create_task(
+                self._open_shutter_if_safe(command)
+            )
+
+    async def _open_shutter_if_safe(self, command: HALCommandType):
+        """Opens the cold shutter after checking the lamps, LEDs, and gang connector."""
+
+        try:
+            if self.get_shutter_position("apogee") is True:
+                return
+
+            await self._check_safe_to_open(command)
+
+            command.info("Opening the APOGEE shutter before exposing.")
+            await self.shutter(command, open=True, shutter="apogee")
+        except Exception as err:
+            # The command may be done by now.
+            self.actor.write("w", text=f"APOGEE shutter not opened early: {err}")
+
+    async def _check_safe_to_open(self, command: HALCommandType):
+        """Raises an error if light other than the sky can reach the detectors."""
+
+        led_command = await self._send_command(command, "jaeger", "ieb status")
+        try:
+            fbi_leds = [float(led) for led in led_command.replies.get("fbi_led")[:2]]
+        except (KeyError, TypeError, ValueError):
+            raise HALError("the state of the FBI LEDs is unknown.")
+
+        if any(led > 0.1 for led in fbi_leds):
+            raise HALError("the FBI LEDs are not off.")
+
+        # The lamps may still be turning off after the calibrations.
+        lamps = self.actor.helpers.lamps
+        assert isinstance(lamps, LampsHelperAPO)
+
+        start_time = time()
+        while not lamps.are_all_off():
+            if time() - start_time >= config["timeouts"]["lamps_state"]:
+                raise HALError("some lamps are on.")
+            await asyncio.sleep(1)
+
+        # Do not wait between these and opening the shutter.
+        if self.is_exposing():
+            raise HALError("APOGEE is exposing.")
+
+        if not self.gang_helper.at_cartridge():
+            raise HALError("the APOGEE gang connector is not at the cart.")
+
+    def _cancel_early_open(self) -> bool:
+        """Cancels `.open_shutter_early`. Returns `True` if it was running."""
+
+        task = self._open_shutter_task
+        if task is None or task.done():
+            return False
+
+        task.cancel()
+        self._open_shutter_task = None
+
+        return True
 
     async def close_shutter_when_done(self, command: HALCommandType):
         """Closes the cold shutter, after the current exposure if there is one.

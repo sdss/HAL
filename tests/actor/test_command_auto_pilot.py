@@ -144,6 +144,7 @@ async def test_command_auto_pilot_add_hartmann(
             "guide",
             "boss_hartmann",
         ],
+        open_apogee_shutter=True,
     )
 
     auto_pilot_hartmann = []
@@ -186,6 +187,7 @@ async def test_command_auto_pilot_add_hartmann_while_running(
             "guide",
             "boss_hartmann",
         ],
+        open_apogee_shutter=True,
     )
 
 
@@ -222,6 +224,7 @@ async def test_command_auto_pilot_add_then_removehartmann_while_running(
             "acquire",
             "guide",
         ],
+        open_apogee_shutter=True,
     )
 
 

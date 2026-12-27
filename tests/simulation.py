@@ -62,7 +62,12 @@ class Clock:
         self._sleep = asyncio.sleep
 
         mocker.patch("asyncio.sleep", side_effect=self.sleep)
-        for module in ["helpers.cherno", "macros.goto_field", "macros.expose"]:
+        for module in [
+            "helpers.apogee",
+            "helpers.cherno",
+            "macros.goto_field",
+            "macros.expose",
+        ]:
             mocker.patch(f"hal.{module}.time", side_effect=lambda: self.now)
 
         lamps_time = SimpleNamespace(time=lambda: self.now)

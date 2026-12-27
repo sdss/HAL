@@ -304,6 +304,10 @@ class _GotoFieldBaseMacro(Macro):
 
         await self._guide_preconditions("acquire")
 
+        # Set by the auto-pilot, which closes the shutter if the exposures do not start.
+        if self.config["open_apogee_shutter"]:
+            self.helpers.apogee.open_shutter_early(self.command)
+
         acquisition_config = self.config["acquisition"][self.observatory]
 
         exposure_time = acquisition_config["exposure_time"]

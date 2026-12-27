@@ -557,6 +557,18 @@ async def test_arc_flush_during_warmup(
         assert command_time[0] - on_time < expected + 4
 
 
+async def test_shutter_opens_during_acquisition(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro
+):
+    """Only if requested by the auto-pilot."""
+
+    assert await _run(apo, apo_macro, ["acquire"]) is True
+    assert "apogee shutter open" not in apo.sent
+
+    assert await _run(apo, apo_macro, ["acquire"], open_apogee_shutter=True) is True
+    assert apo.sent.to("apogee")[-1] == "shutter open"
+
+
 @pytest.mark.parametrize("fails", [True, False])
 async def test_reconfigure_waits_until_folded(
     apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro, fails: bool

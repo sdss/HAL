@@ -188,6 +188,10 @@ macros:
     fold_after_expose:
       APO: true
       LCO: false
+    # Open the APOGEE cold shutter during the acquisition, if all the lamps are off.
+    open_apogee_shutter_early:
+      APO: true
+      LCO: false
 
 goto:
   stow:

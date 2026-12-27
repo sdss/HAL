@@ -102,6 +102,9 @@ class AutoPilotMacro(Macro):
         self._hartmann: bool = False
         self._preload_task: asyncio.Task | None = None
 
+        # Whether we may have opened the APOGEE shutter before the exposures started.
+        self._shutter_opened_early: bool = False
+
     @property
     def hartmann(self):
         """Returns whether a Hartmann is scheduled."""
@@ -229,7 +232,9 @@ class AutoPilotMacro(Macro):
             stages.append("boss_hartmann")
 
         self._auto_pilot_message("Running goto-field")
-        goto_macro.reset(self.command, stages)
+        open_shutter = self._can_open_shutter_early()
+        self._shutter_opened_early = open_shutter
+        goto_macro.reset(self.command, stages, open_apogee_shutter=open_shutter)
 
         result = await goto_macro.run()
 
@@ -249,6 +254,11 @@ class AutoPilotMacro(Macro):
             self._auto_pilot_message("Waiting for expose macro to complete", "w")
             if not await expose_macro.wait_until_complete():
                 raise MacroError("Background expose failed. Cancelling auto mode.")
+
+        # If goto-field has already done this, or is doing it, this has no effect.
+        if self._can_open_shutter_early():
+            self._shutter_opened_early = True
+            self.helpers.apogee.open_shutter_early(self.command)
 
         # Wait until previous exposures are done and read.
         self._auto_pilot_message("Waiting for previous exposures to finish")
@@ -321,7 +331,12 @@ class AutoPilotMacro(Macro):
         expose_macro.on_exposed = self._fold_robots
 
         self._auto_pilot_message("Exposing cameras")
-        if not await expose_macro.run():
+        exposed_ok = await expose_macro.run()
+
+        # From here the cleanup of the expose macro has closed the shutter.
+        self._shutter_opened_early = False
+
+        if not exposed_ok:
             raise MacroError("Expose failed during auto mode.")
 
         # Cancelled macros do not fail. Do not continue with the next design.
@@ -334,6 +349,24 @@ class AutoPilotMacro(Macro):
 
         if self.cancelled or self.failed:
             await self._cancel_preload_task()
+
+            if self._shutter_opened_early:
+                self._shutter_opened_early = False
+                await self.helpers.apogee.close_shutter_when_done(self.command)
+
+    def _can_open_shutter_early(self) -> bool:
+        """Checks if the APOGEE shutter can be opened before the expose macro starts."""
+
+        if "apogee" not in config["enabled_instruments"]:
+            return False
+
+        try:
+            if self.helpers.apogee.is_exposing():
+                return False
+        except ValueError:  # Unknown state
+            return False
+
+        return self._is_enabled("open_apogee_shutter_early")
 
     def _is_enabled(self, option: str) -> bool:
         """Returns the value of an option that depends on the observatory."""

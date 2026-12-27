@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from typing import TYPE_CHECKING
 
 import pytest
@@ -338,3 +340,131 @@ async def test_gang_helper(
     assert apogee.gang_helper.get_position() == position
     assert apogee.gang_helper.at_podium() is at_podium
     assert apogee.gang_helper.at_cartridge() is at_cartridge
+
+
+async def test_open_shutter_early(apo: SimulatedAPO):
+    apogee = apo.actor.helpers.apogee
+    apo.set("apogee", "shutterLimitSwitch", False, True)
+
+    apogee.open_shutter_early(apo.command)
+    apogee.open_shutter_early(apo.command)  # Does nothing
+    await apo.clock.settle()
+    assert apo.sent == ["jaeger ieb status", "apogee shutter open"]
+
+    # Already open
+    apo.set("apogee", "shutterLimitSwitch", True, False)
+    apogee.open_shutter_early(apo.command)
+    await apo.clock.settle()
+    assert len(apo.sent) == 2
+
+
+async def test_open_shutter_early_lco(lco: SimulatedLCO):
+    lco.actor.helpers.apogee.open_shutter_early(lco.command)
+    await lco.clock.settle()
+    assert lco.sent == []
+
+
+@pytest.mark.parametrize(
+    "reason,message",
+    [
+        ("commanded", "some lamps are on"),
+        ("on", "some lamps are on"),
+        ("partial", "some lamps are on"),
+        ("unknown", "Failed getting"),
+        ("led", "FBI LEDs are not off"),
+        ("led_unknown", "FBI LEDs is unknown"),
+        ("led_fails", "failed"),
+        ("gang", "gang connector is not at the cart"),
+        ("exposing", "APOGEE is exposing"),
+        ("exposing_unknown", "Unknown APOGEE exposure state"),
+    ],
+)
+async def test_open_shutter_early_not_safe(
+    apo: SimulatedAPO, reason: str, message: str
+):
+    apogee = apo.actor.helpers.apogee
+
+    if reason == "commanded":
+        apo.set_lamp("ff", True, on=False)
+    elif reason == "on":
+        apo.set_lamp("ff", False, on=True)
+    elif reason == "partial":
+        apo.set("mcp", "NeLamp", 0, 0, 1, 0)
+    elif reason == "unknown":
+        apo.set("mcp", "HgCdLamp", None, None, None, None)
+    elif reason == "led":
+        apo.sent.reply("jaeger ieb status", fbi_led=[0.0, 5.0])
+    elif reason == "led_unknown":
+        apo.sent.reply("jaeger ieb status", other=[1])
+    elif reason == "led_fails":
+        apo.sent.fail("jaeger ieb status")
+    elif reason == "gang":
+        apogee.gang_helper.flag = APOGEEGang.AT_PODIUM
+    elif reason == "exposing":
+        apo.set("apogee", "exposureState", "Exposing", "science", 1, "file")
+    elif reason == "exposing_unknown":
+        apo.set("apogee", "exposureState", None, None, None, None)
+
+    apogee.open_shutter_early(apo.command)
+    assert apogee._open_shutter_task
+    await apogee._open_shutter_task
+
+    assert apo.sent.to("apogee") == []
+    assert message in apo.messages("text")[-1]
+
+
+async def test_open_shutter_early_waits_for_lamps(apo: SimulatedAPO):
+    apogee = apo.actor.helpers.apogee
+
+    apo.set_lamp("Ne", False, on=True)
+    apogee.open_shutter_early(apo.command)
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert apo.sent.to("apogee") == []
+
+    apo.set_lamp("Ne", False)
+    await apo.clock.settle()
+    assert apo.sent.to("apogee") == ["shutter open"]
+
+
+@pytest.mark.parametrize("sent", [True, False])
+async def test_close_cancels_early_open(apo: SimulatedAPO, sent: bool):
+    """The shutter does not open after it has been closed."""
+
+    apogee = apo.actor.helpers.apogee
+    apo.set("apogee", "shutterLimitSwitch", False, True)
+
+    event = apo.sent.block("apogee shutter open" if sent else "jaeger ieb status")
+    apogee.open_shutter_early(apo.command)
+    await apo.clock.settle()
+
+    await apogee.shutter(apo.command, open=False)
+    event.set()
+    await apo.clock.settle()
+
+    # Always sent because the shutter may be opening.
+    assert apo.sent.to("apogee")[-1] == "shutter close"
+    assert ("shutter open" in apo.sent.to("apogee")) is sent
+
+
+async def test_shutter_waits_for_early_open(apo: SimulatedAPO):
+    """The shutter is not commanded again while it is opening."""
+
+    apogee = apo.actor.helpers.apogee
+    apo.set("apogee", "shutterLimitSwitch", False, True)
+    apo.sent.on(
+        "apogee shutter open",
+        lambda: apo.set("apogee", "shutterLimitSwitch", True, False),
+    )
+
+    event = apo.sent.block("apogee shutter open")
+    apogee.open_shutter_early(apo.command)
+    await apo.clock.settle()
+
+    task = asyncio.create_task(apogee.shutter(apo.command, open=True))
+    await apo.clock.settle()
+    assert not task.done()
+
+    event.set()
+    await task
+    assert apo.sent.to("apogee") == ["shutter open"]
