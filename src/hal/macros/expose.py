@@ -24,6 +24,8 @@ from hal.macros import Macro
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from hal.helpers.jaeger import Configuration
     from hal.macros.macro import StageType
 
@@ -440,11 +442,16 @@ class ExposeMacro(Macro):
 
         self.configuration: Configuration | None = None
 
+        # A function called when all the exposures finish successfully, before the
+        # cleanup. It must be set after resetting the macro.
+        self.on_exposed: Callable[[], None] | None = None
+
     def _reset_internal(self, **opts):
         """Reset the exposure status."""
 
         self.expose_helper = ExposeHelper(self, **opts)
         self.configuration = None
+        self.on_exposed = None
 
         # An event blocker for when we wait to pause the execution of the macro.
         if not self._pause_event.is_set():
@@ -470,6 +477,13 @@ class ExposeMacro(Macro):
         at_cartridge = self.command.actor.helpers.apogee.gang_helper.at_cartridge()
         if (do_apogee and self.command.actor.observatory != "LCO") and not at_cartridge:
             raise MacroError("The APOGEE gang connector is not at the cart.")
+
+        # The auto-pilot folds the robots early, before loading the next design.
+        if await self.helpers.jaeger.was_folded(self.command):
+            raise MacroError(
+                "The robots have been folded and not reconfigured. "
+                "Run goto-field before exposing."
+            )
 
         # Check that IEB FBI are off.
         try:
@@ -607,6 +621,12 @@ class ExposeMacro(Macro):
         """Cancel any running exposures."""
 
         await self.expose_helper.stop()
+
+        if self.on_exposed and not self.failed and not self.cancelled:
+            try:
+                self.on_exposed()
+            except Exception as err:  # Do not prevent the shutter from closing.
+                self.command.warning(f"Failed running tasks after exposing: {err}")
 
         # Close the APOGEE cold shutter. If the macro was cancelled or failed APOGEE may
         # still be exposing. In that case the shutter is closed when it finishes.

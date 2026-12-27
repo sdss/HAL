@@ -121,13 +121,18 @@ class Configuration:
 
         return
 
-    def get_goto_field_stages(self):
-        """Returns the list of goto-field stages depending on the design mode."""
+    def get_goto_field_stages(self, folded: bool = False):
+        """Returns the list of goto-field stages depending on the design mode.
+
+        If ``folded=True`` the robots are not at the positions of the previous design,
+        so a cloned configuration also needs to be reconfigured.
+
+        """
 
         observatory = self.actor.observatory
         goto_auto_mode_stages = config["macros"]["goto_field"]["auto_mode"]
 
-        if self.cloned is True:
+        if self.cloned is True and not folded:
             stages = goto_auto_mode_stages["cloned_stages"][observatory]
         elif self.new_field is False:
             stages = goto_auto_mode_stages["repeat_field_stages"][observatory]
@@ -153,6 +158,11 @@ class JaegerHelper(HALHelper):
 
         self.configuration: Configuration | None = None
         self.preloaded: Configuration | None = None
+
+        # Whether the robots have been folded after an exposure, without waiting for
+        # goto-field, and the task that does it.
+        self._folded_early: bool = False
+        self._fold_task: asyncio.Task[bool] | None = None
 
         self.model = self.actor.models["jaeger"]
         self.model["configuration_loaded"].register_callback(self._configuration_loaded)
@@ -194,6 +204,63 @@ class JaegerHelper(HALHelper):
             return False
 
         return True
+
+    def start_folding(self, command: HALCommandType):
+        """Starts folding the robots in the background.
+
+        Until the robots are reconfigured they are not at the positions of any
+        configuration, see `.was_folded`.
+
+        """
+
+        if self._fold_task is not None and not self._fold_task.done():
+            return
+
+        self._folded_early = True
+        self._fold_task = asyncio.create_task(self._fold(command))
+
+    async def _fold(self, command: HALCommandType) -> bool:
+        """Reverses the current configuration. Returns `False` if it fails."""
+
+        try:
+            await self._send_command(command, "jaeger", "configuration reverse")
+        except Exception as err:
+            self.warn(f"Failed folding the robots after the exposure: {err}")
+            return False
+
+        return True
+
+    async def wait_folded(self) -> bool:
+        """Waits for `.start_folding` to finish. Returns `False` if it failed."""
+
+        if self._fold_task is None:
+            return True
+
+        # jaeger continues moving the robots even if whoever is waiting is cancelled.
+        return await asyncio.shield(self._fold_task)
+
+    def mark_reconfigured(self):
+        """Indicates that the robots are at the positions of the configuration."""
+
+        self._folded_early = False
+        self._fold_task = None
+
+    async def was_folded(self, command: HALCommandType) -> bool:
+        """Returns `True` if the robots were folded early and not reconfigured since.
+
+        If jaeger is bypassed the state of the robots is not checked.
+
+        """
+
+        if not self._folded_early or self.bypassed:
+            return False
+
+        # The robots may have been reconfigured without using goto-field. If folding
+        # them failed they can be anywhere, so they must be reconfigured.
+        if await self.wait_folded() and not await self.is_folded(command):
+            self.mark_reconfigured()
+
+        return self._folded_early
 
     async def load_from_queue(
         self,

@@ -557,6 +557,36 @@ async def test_arc_flush_during_warmup(
         assert command_time[0] - on_time < expected + 4
 
 
+@pytest.mark.parametrize("fails", [True, False])
+async def test_reconfigure_waits_until_folded(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro, fails: bool
+):
+    """Waits for the auto-pilot to fold the robots. If that fails unwinds them."""
+
+    if fails:
+        apo.sent.fail("jaeger configuration reverse")
+        apo.sent.reply("jaeger unwind --status", folded=[False])
+    event = apo.sent.block("jaeger configuration reverse")
+
+    jaeger = apo.actor.helpers.jaeger
+    jaeger.start_folding(apo.command)
+    jaeger.start_folding(apo.command)  # Does nothing
+
+    task = asyncio.create_task(_run(apo, apo_macro, ["reconfigure"]))
+    for _ in range(5):
+        await apo.clock.settle()
+    assert apo.sent.to("jaeger") == ["configuration reverse"]
+
+    event.set()
+    assert await task is True
+
+    expected = ["configuration reverse", "unwind --status"]
+    if fails:
+        expected.append("unwind")
+    assert apo.sent.to("jaeger") == [*expected, "configuration execute"]
+    assert not await jaeger.was_folded(apo.command)
+
+
 @pytest.mark.parametrize("stage", ["boss_arcs", "boss_hartmann"])
 @pytest.mark.parametrize("lamp", ["HgCd", "Ne"])
 async def test_arc_lamp_does_not_turn_on(

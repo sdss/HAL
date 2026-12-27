@@ -17,6 +17,7 @@
   * If preloading a design fails, the auto-pilot tries again if there is enough time left in the exposure.
   * Do not block the actor while inserting the overheads in the database.
 * Reduce the overheads at APO by changing how some operations are performed:
+  * The auto-pilot starts folding the robots when the exposures finish, while the APOGEE shutter closes and the next design loads. It only does it if the preloaded design needs to be reconfigured. Set `macros.auto_pilot.fold_after_expose` to disable it. `expose` fails if the robots have been folded and not reconfigured.
   * The BOSS arc is commanded `macros.goto_field.arc_lead_time` seconds (12 by default) before the lamps are warm, so that the CCDs flush during the warm-up. The shutter opens after the warm-up.
 
 ### 🔧 Fixed

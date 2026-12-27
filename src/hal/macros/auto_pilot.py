@@ -208,11 +208,18 @@ class AutoPilotMacro(Macro):
         if configuration is None:
             raise MacroError("No configuration loaded.")
 
-        if configuration.goto_complete:
+        # The robots may have been folded without loading a new design, for example if
+        # the auto-pilot was stopped. Do not check it for other configurations since
+        # that waits until the robots are folded, and we want to start slewing.
+        folded = False
+        if configuration.goto_complete or configuration.cloned:
+            folded = await self.helpers.jaeger.was_folded(self.command)
+
+        if configuration.goto_complete and not folded:
             self._auto_pilot_message("Goto-field already complete")
             return
 
-        stages = configuration.get_goto_field_stages()
+        stages = configuration.get_goto_field_stages(folded=folded)
 
         if len(stages) == 0:  # For cloned designs.
             self._auto_pilot_message("Skipping goto-field")
@@ -311,6 +318,8 @@ class AutoPilotMacro(Macro):
         await self._cancel_preload_task()
         self._preload_task = asyncio.create_task(self._schedule_preload(preload_ahead))
 
+        expose_macro.on_exposed = self._fold_robots
+
         self._auto_pilot_message("Exposing cameras")
         if not await expose_macro.run():
             raise MacroError("Expose failed during auto mode.")
@@ -325,6 +334,45 @@ class AutoPilotMacro(Macro):
 
         if self.cancelled or self.failed:
             await self._cancel_preload_task()
+
+    def _is_enabled(self, option: str) -> bool:
+        """Returns the value of an option that depends on the observatory."""
+
+        return bool((self.config[option] or {}).get(self.observatory))
+
+    def _fold_robots(self):
+        """Starts folding the robots if the next design needs a reconfiguration.
+
+        Called when the exposures finish, while the APOGEE shutter is closing. The
+        ``reconfigure`` stage of goto-field waits until the robots are folded.
+
+        """
+
+        if not self._is_enabled("fold_after_expose"):
+            return
+
+        # Do not move the robots unless we are going to continue with the next design.
+        if self.is_cancelling() or self.cancelled or self.failed:
+            return
+        if self.helpers.boss.readout_error:
+            return
+
+        # If there is nothing preloaded, or if we are not sure that it is not cloned,
+        # wait until the design is loaded.
+        jaeger = self.helpers.jaeger
+        if jaeger.bypassed or not jaeger.preloaded:
+            return
+        if jaeger.preloaded.cloned is not False:
+            return
+        if "reconfigure" not in jaeger.preloaded.get_goto_field_stages():
+            return
+
+        if self.helpers.apogee.is_exposing() or self.helpers.boss.is_exposing():
+            self._auto_pilot_message("Still exposing. Not folding the robots", "w")
+            return
+
+        self._auto_pilot_message("Folding the robots for the next design")
+        jaeger.start_folding(self.command)
 
     async def _wait_new_configuration(self, previous: Configuration | None):
         """Waits until the configuration that was just loaded has been processed."""

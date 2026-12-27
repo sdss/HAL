@@ -152,8 +152,14 @@ class _GotoFieldBaseMacro(Macro):
 
         self.command.info("Reconfiguring FPS array.")
 
+        # The auto-pilot may have started folding the robots after the last exposure. If
+        # that failed do not try to reverse the trajectory again.
+        reversed_ok = await self.helpers.jaeger.wait_folded()
+
         if not (await self.helpers.jaeger.is_folded(self.command)):
             try:
+                if not reversed_ok:
+                    raise MacroError("The robots could not be folded.")
                 await self.send_command("jaeger", "configuration reverse")
             except MacroError:
                 self.command.warning("Reverse trajectory failed. Will try to unwind.")
@@ -162,6 +168,7 @@ class _GotoFieldBaseMacro(Macro):
                     raise MacroError("Failed unwindind the FPS array.")
 
         await self.send_command("jaeger", "configuration execute")
+        self.helpers.jaeger.mark_reconfigured()
 
     async def fvc(self):
         """Run the FVC loop."""

@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from typing import TYPE_CHECKING
 
 import pytest
@@ -280,3 +282,52 @@ async def test_from_preloaded(apo: SimulatedAPO, jaeger: JaegerHelper):
     apo.sent.fail("jaeger configuration load")
     with pytest.raises(HALError):
         await jaeger.from_preloaded(apo.command)
+
+
+async def test_was_folded(apo: SimulatedAPO, jaeger: JaegerHelper):
+    assert not await jaeger.was_folded(apo.command)
+    assert await jaeger.wait_folded()
+
+    jaeger.start_folding(apo.command)
+    assert await jaeger.was_folded(apo.command)
+
+    jaeger.actor.helpers.bypasses.add("jaeger")
+    assert not await jaeger.was_folded(apo.command)
+    jaeger.actor.helpers.bypasses.clear()
+
+    # The robots are reconfigured without using goto-field.
+    apo.sent.reply("jaeger unwind --status", folded=[False])
+    assert not await jaeger.was_folded(apo.command)
+
+
+async def test_was_folded_fails(apo: SimulatedAPO, jaeger: JaegerHelper):
+    """If folding failed the robots are not at the positions of the design."""
+
+    apo.sent.fail("jaeger configuration reverse")
+    apo.sent.reply("jaeger unwind --status", folded=[False])
+
+    jaeger.start_folding(apo.command)
+    assert await jaeger.was_folded(apo.command)
+    assert any("Failed folding" in error for error in apo.messages("error"))
+
+
+async def test_wait_folded_cancelled(apo: SimulatedAPO, jaeger: JaegerHelper):
+    """Cancelling who is waiting does not stop tracking the robots."""
+
+    event = apo.sent.block("jaeger configuration reverse")
+    jaeger.start_folding(apo.command)
+
+    task = asyncio.create_task(jaeger.wait_folded())
+    await apo.clock.settle()
+    task.cancel()
+    await apo.clock.settle()
+    assert task.cancelled()
+
+    event.set()
+    assert await jaeger.wait_folded()
+
+
+async def test_goto_field_stages_folded(apo: SimulatedAPO):
+    apo.configuration.cloned = True
+    assert apo.configuration.get_goto_field_stages() == []
+    assert "reconfigure" in apo.configuration.get_goto_field_stages(folded=True)

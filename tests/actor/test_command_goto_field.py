@@ -105,6 +105,21 @@ async def test_goto_field_all_stages(apo: SimulatedAPO, macro: GotoFieldAPOMacro
     as_mock(macro.run).assert_called_once()
 
 
+async def test_goto_field_auto_folded(apo: SimulatedAPO, macro: GotoFieldAPOMacro):
+    """A cloned design is reconfigured if the robots were folded by the auto-pilot."""
+
+    apo.configuration.cloned = True
+    cmd = await apo.actor.invoke_mock_command("goto-field --auto")
+    assert cmd.status.did_succeed
+    as_mock(macro.run).assert_not_called()
+
+    await apo.clock.settle()  # Let the first command finish.
+    apo.actor.helpers.jaeger.start_folding(apo.command)
+    cmd = await apo.actor.invoke_mock_command("goto-field --auto")
+    assert cmd.status.did_succeed
+    assert "reconfigure" in macro.flat_stages
+
+
 async def test_goto_field_with_hartmann(apo: SimulatedAPO, macro: GotoFieldAPOMacro):
     """The Hartmann stage is added without modifying the original stages."""
 

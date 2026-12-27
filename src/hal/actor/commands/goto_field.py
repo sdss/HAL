@@ -106,7 +106,8 @@ async def goto_field(
         if configuration is None:
             return command.fail("No configuration loaded. Auto mode cannot be used.")
 
-        stages = configuration.get_goto_field_stages()
+        folded = await command.actor.helpers.jaeger.was_folded(command)
+        stages = configuration.get_goto_field_stages(folded=folded)
 
     if stages is not None and len(stages) == 0:
         return command.finish("No stages to run.")

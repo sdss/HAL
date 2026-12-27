@@ -184,6 +184,10 @@ macros:
     preload_max_attempts: 3
     preload_retry_delay: 10
     preload_retry_min_etr: 60
+    # Fold the robots when the exposures finish, if the preloaded design needs it.
+    fold_after_expose:
+      APO: true
+      LCO: false
 
 goto:
   stow:

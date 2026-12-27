@@ -138,3 +138,12 @@ The ``exposure_state_boss`` keys are the current exposure, the total number of e
     exposure_state_apogee=1,2,F,A,1898
     exposure_state_boss=2,2,980
     exposure_state_apogee=2,2,F,B,918
+
+.. _macro-auto-pilot:
+
+Auto-pilot
+----------
+
+The `.AutoPilotMacro` macro loads the next design, runs `.GotoFieldMacro`, and exposes, until it is stopped. At APO it overlaps some operations to reduce the overheads:
+
+- When the exposures finish it starts folding the robots, while the APOGEE cold shutter closes and the next design is loaded. This only happens if there is a preloaded design that needs to be reconfigured and the auto-pilot is not being stopped. The ``reconfigure`` stage waits until the robots are folded, and unwinds them if that failed. If the auto-pilot stops after folding the robots, ``goto-field`` must be run before exposing again. It can be disabled with the option ``fold_after_expose``.

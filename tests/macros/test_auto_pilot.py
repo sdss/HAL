@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import AsyncMock
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from pytest_mock import MockerFixture
@@ -20,6 +20,7 @@ from clu.command import Command
 
 from hal import config
 from hal.exceptions import MacroError
+from hal.helpers.jaeger import Configuration
 from hal.macros.auto_pilot import AutoPilotMacro
 from hal.macros.expose import ExposeMacro
 
@@ -31,7 +32,7 @@ if TYPE_CHECKING:
 
     from hal.macros.macro import Macro
 
-    from ..simulation import MockedActor, SimulatedObservatory
+    from ..simulation import MockedActor, SimulatedAPO, SimulatedObservatory
 
 
 @pytest.fixture
@@ -733,3 +734,130 @@ async def test_preload_does_not_retry(
 
     assert load.call_count == 1
     assert observatory.configuration.observed
+
+
+@pytest.fixture
+def apo_macro(apo: SimulatedAPO):
+    """The auto-pilot at APO, ready to expose."""
+
+    apo.set("apogee", "shutterLimitSwitch", False, True)
+    for state in [True, False]:
+        apo.sent.on(
+            f"apogee shutter {'open' if state else 'close'}",
+            lambda state=state: apo.set(
+                "apogee", "shutterLimitSwitch", state, not state
+            ),
+        )
+
+    apo.set_guider(2)
+    apo.set_rms(1)
+
+    macro = apo.actor.helpers.macros["auto_pilot"]
+    assert isinstance(macro, AutoPilotMacro)
+    macro.reset(apo.command)
+
+    yield macro
+
+
+def _preload(apo: SimulatedAPO, cloned: bool | None = False):
+    preloaded = Configuration(apo.actor, 2000, preloaded=True)
+    preloaded.cloned = cast("bool", cloned)
+    apo.actor.helpers.jaeger.preloaded = preloaded
+
+
+async def test_folds_after_expose(apo: SimulatedAPO, apo_macro: AutoPilotMacro):
+    """Starts folding the robots without waiting for the APOGEE shutter to close."""
+
+    _preload(apo)
+    fold = apo.sent.block("jaeger configuration reverse")
+    close = apo.sent.block("apogee shutter close")
+
+    task = asyncio.create_task(apo_macro.expose())
+    while "apogee shutter close" not in apo.sent:
+        await apo.clock.settle()
+    await apo.clock.settle()
+
+    assert "jaeger configuration reverse" in apo.sent
+    assert not task.done()
+
+    # The auto-pilot continues with the next design while the robots move.
+    close.set()
+    await task
+    assert not fold.is_set()
+
+    fold.set()
+    await apo_macro._cancel_preload_task()
+    assert await apo.actor.helpers.jaeger.was_folded(apo.command)
+
+    # Without a new configuration, goto-field is needed again and we cannot expose.
+    apo.configuration.goto_complete = True
+    expose = apo.actor.helpers.macros["expose"]
+    expose.reset(apo.command)
+    assert await expose.run() is False
+    assert "The robots have been folded" in apo.messages("error")[-1]
+
+    apo.sent.clear()
+    await apo_macro.goto_field()
+    assert "jaeger configuration execute" in apo.sent
+    assert not await apo.actor.helpers.jaeger.was_folded(apo.command)
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "disabled",
+        "not_preloaded",
+        "cloned",
+        "unknown_cloned",
+        "stages",
+        "bypassed",
+        "cancelling",
+        "cancelled",
+        "failed",
+        "readout",
+        "exposing",
+    ],
+)
+async def test_does_not_fold(
+    apo: SimulatedAPO, apo_macro: AutoPilotMacro, mocker: MockerFixture, reason: str
+):
+    _preload(apo, cloned={"cloned": True, "unknown_cloned": None}.get(reason, False))
+    helpers = apo.actor.helpers
+
+    if reason == "disabled":
+        apo_macro.config["fold_after_expose"] = {"APO": False}
+    elif reason == "not_preloaded":
+        helpers.jaeger.preloaded = None
+    elif reason == "stages":
+        mocker.patch.object(Configuration, "get_goto_field_stages", return_value=[])
+    elif reason == "bypassed":
+        helpers.bypasses.add("jaeger")
+    elif reason == "cancelling":
+        mocker.patch.object(apo_macro, "is_cancelling", return_value=True)
+    elif reason in ["cancelled", "failed"]:
+        setattr(apo_macro, reason, True)
+    elif reason == "readout":
+        helpers.boss.readout_error = "error"
+    elif reason == "exposing":
+        _set_boss(apo, True)
+
+    apo_macro._fold_robots()
+    await apo.clock.settle()
+
+    assert apo.sent.to("jaeger") == []
+
+
+async def test_does_not_fold_lco(observatory: SimulatedObservatory):
+    option = config["macros"]["auto_pilot"]["fold_after_expose"]
+    assert option == {"APO": True, "LCO": False}
+
+
+async def test_fold_error_closes_shutter(
+    apo: SimulatedAPO, apo_macro: AutoPilotMacro, mocker: MockerFixture
+):
+    mocker.patch.object(apo_macro, "_fold_robots", side_effect=ValueError("error"))
+    await apo_macro.expose()
+    await apo_macro._cancel_preload_task()
+
+    assert apo.sent.to("apogee")[-1] == "shutter close"
+    assert "Failed running tasks after exposing: error" in apo.actor.mock_replies
