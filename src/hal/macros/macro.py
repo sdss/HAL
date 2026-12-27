@@ -156,6 +156,16 @@ class Macro:
 
         return task
 
+    def _get_ordered_stages(self) -> list[StageType]:
+        """Returns the stages in the order in which they must run.
+
+        Can be overridden by the subclasses if the order depends on what is being
+        observed. It must return the same stages as ``__STAGES__``.
+
+        """
+
+        return self.__STAGES__
+
     def _reset_internal(self, **opts):
         """Internal reset method that can be overridden by the subclasses."""
 
@@ -171,9 +181,10 @@ class Macro:
 
         ``reset_stages`` is a list of stages to be executed when calling `.run`.
         If ``reset_stages`` is a list of string and ``force=False``, the reset
-        stages are rearranged according to the original ``__STAGES__`` order,
-        including concurrent stages. If the list of ``reset_stages`` includes
-        tuples representing stages that must be run concurrently, or
+        stages are rearranged according to the original ``__STAGES__`` order
+        (or the one returned by ``_get_ordered_stages``), including concurrent
+        stages. If the list of ``reset_stages`` includes tuples representing
+        stages that must be run concurrently, or
         ``force=True``, then the stages are run as input.
 
         ``opts`` parameters will be used to override the macro configuration
@@ -188,13 +199,15 @@ class Macro:
         if self.observatory is None and command.actor is not None:
             self.observatory = command.actor.observatory
 
+        ordered_stages = self._get_ordered_stages()
+
         if reset_stages is None:
-            self.stages = self.__PRECONDITIONS__ + self.__STAGES__ + self.__CLEANUP__
+            self.stages = self.__PRECONDITIONS__ + ordered_stages + self.__CLEANUP__
         else:
             self.stages = []
 
             if force is False and all(isinstance(x, str) for x in reset_stages):
-                for stage in self.__STAGES__:
+                for stage in ordered_stages:
                     if isinstance(stage, str) and stage in reset_stages:
                         self.stages.append(stage)
                     elif isinstance(stage, (tuple, list)):

@@ -867,3 +867,149 @@ async def test_cleanup_lco_does_not_wait(lco: SimulatedLCO):
 
     await macro.cleanup()
     assert 3 not in lco.clock.sleeps
+
+
+RM_STAGES: list[StageType] = [
+    "slew",
+    "reconfigure",
+    "fvc",
+    "reslew",
+    "lamps",
+    "boss_flat",
+    "boss_arcs",
+    "acquire",
+    "guide",
+]
+
+
+@pytest.mark.parametrize("is_rm,enabled", [(True, True), (True, False), (False, True)])
+async def test_calibration_order(
+    observatory: SimulatedObservatory,
+    macro: _GotoFieldBaseMacro,
+    is_rm: bool,
+    enabled: bool,
+):
+    """The flat is taken after the arcs only for RM fields at APO."""
+
+    observatory.configuration.is_rm_field = is_rm
+    macro._base_config["rm_arcs_before_flat"] = enabled
+
+    flat_last = is_rm and enabled and observatory.actor.observatory == "APO"
+    expected = ["boss_hartmann", "boss_arcs"]
+    expected.insert(2 if flat_last else 0, "boss_flat")
+
+    for stages in [None, [*RM_STAGES, "boss_hartmann"]]:
+        macro.reset(observatory.command, stages)
+        cals = [st for st in macro.flat_stages if st in expected]
+        assert cals == expected
+        assert set(macro.flat_stages[1:-1]) == {*RM_STAGES, "boss_hartmann"}
+
+
+async def test_calibration_order_no_configuration(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro
+):
+    apo.actor.helpers.jaeger.configuration = None
+    apo_macro.reset(apo.command)
+    assert apo_macro.stages == ["prepare", *apo_macro.__STAGES__, "cleanup"]
+
+
+async def test_calibration_order_forced(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro
+):
+    apo.configuration.is_rm_field = True
+    apo_macro.reset(apo.command, ["boss_flat", "boss_arcs"], force=True)
+    assert apo_macro.flat_stages[1:-1] == ["boss_flat", "boss_arcs"]
+
+
+async def test_rm_field(apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro):
+    """HgCd warms up before the arcs, and is off before the flat."""
+
+    configuration = apo.configuration
+    configuration.is_rm_field = True
+
+    lamps = apo.actor.helpers.lamps
+    status: list[list[bool]] = []
+
+    def save_status():
+        current = lamps.list_status()
+        status.append([current[lamp][1] for lamp in ["ff", "HgCd", "Ne"]])
+
+    apo.sent.on("boss exposure arc", save_status)
+    apo.sent.on("boss exposure flat", save_status)
+
+    stages = configuration.get_goto_field_stages()
+    assert await _run(apo, apo_macro, stages) is True
+    assert status == [[False, True, True], [True, False, False]]
+
+    sent = apo.sent
+    order = [
+        "mcp hgcd_on",
+        "jaeger fvc loop",
+        "mcp ne_on",
+        "boss exposure arc",
+        "boss exposure readout",
+        "mcp ff_on",
+        "boss exposure flat",
+        "cherno acquire",
+    ]
+    indices = [_index(sent, prefix) for prefix in order]
+    assert indices == sorted(indices)
+    assert sent.count("mcp hgcd_on") == 1
+    assert not any(st[0] for st in lamps.list_status().values())
+    assert configuration.goto_complete
+
+
+@pytest.mark.parametrize("partial", [True, False])
+async def test_rm_field_lamps_do_not_turn_off(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro, partial: bool
+):
+    """The flat is not taken if any of the arc lamps is still on."""
+
+    apo.configuration.is_rm_field = True
+
+    def turn_off():
+        apo.set_lamp("HgCd", False, on=True)
+        if partial:
+            apo.set("mcp", "HgCdLamp", 0, 0, 1, 0)
+
+    apo.sent.on("mcp hgcd_off", turn_off)
+
+    assert await _run(apo, apo_macro, ["boss_arcs", "boss_flat", "guide"]) is False
+
+    assert "boss exposure flat" not in " ".join(apo.sent)
+    assert "mcp ff_on" not in apo.sent
+    assert "cherno guide" not in " ".join(apo.sent)
+
+
+async def test_flat_after_arcs_cancels_warmup(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro
+):
+    apo.configuration.is_rm_field = True
+    apo_macro.reset(apo.command, ["boss_arcs", "boss_flat"])
+
+    task = asyncio.create_task(asyncio.Event().wait())
+    apo_macro._lamps_task = task
+    await apo_macro.boss_flat()
+
+    assert task.cancelled()
+    assert "mcp ff_on" in apo.sent
+
+
+async def test_flat_after_arcs_bypassed(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro
+):
+    apo.configuration.is_rm_field = True
+    apo.actor.helpers.bypasses.add("lamps")
+    apo.set_lamp("HgCd", True)
+
+    apo_macro.reset(apo.command, ["boss_arcs", "boss_flat"])
+    await apo_macro._finish_arcs()
+
+
+async def test_flat_after_arcs_lco(lco: SimulatedLCO, lco_macro: GotoFieldLCOMacro):
+    """If the order is forced the flat also waits for the readout."""
+
+    lco_macro.reset(lco.command, ["boss_arcs", "boss_flat"], force=True)
+    assert await lco_macro.run() is True
+
+    assert [cmd.split()[0] for cmd in lco.sent.to("yao")] == ["expose", "read"] * 2

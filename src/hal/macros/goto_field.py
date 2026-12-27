@@ -67,6 +67,9 @@ class _GotoFieldBaseMacro(Macro):
         do_flat = "boss_flat" in stages
         do_arcs = "boss_hartmann" in stages or "boss_arcs" in stages
 
+        # The calibration that determines what lamps we need first.
+        flat_first = self._get_first_calibration() == "flat"
+
         # Stop the guider.
         # TODO: this will probably be different at LCO.
         if do_fvc or do_flat or do_arcs:
@@ -105,7 +108,7 @@ class _GotoFieldBaseMacro(Macro):
         # since the APOGEE shutter is closing and we don't want to start turning on
         # the lamps until it's fully closed.
         if self.observatory == "APO":
-            if do_flat and not do_fvc:
+            if flat_first and not do_fvc:
                 self._lamps_task = asyncio.create_task(
                     self.helpers.lamps.turn_lamp(
                         self.command,
@@ -115,7 +118,7 @@ class _GotoFieldBaseMacro(Macro):
                         delay=10,
                     )
                 )
-            elif not do_flat and do_arcs:
+            elif do_arcs and not flat_first:
                 if do_fvc:
                     lamps = ["HgCd"]
                 else:
@@ -194,25 +197,30 @@ class _GotoFieldBaseMacro(Macro):
     async def lamps(self):
         """Ensures the correct lamps for calibrations are on."""
 
-        cal_stages = ["boss_flat", "boss_hartmann", "boss_arcs"]
-        if all(stage not in self.flat_stages for stage in cal_stages):
-            return
-
         # If we are going to take BOSS cals, start warming up lamps now (some may
         # already be on).
-        if "boss_flat" in self.flat_stages:
-            mode = "flat"
-        elif "boss_hartmann" in self.flat_stages:
-            mode = "hartmann"
-        else:
-            mode = "arcs"
+        mode = self._get_first_calibration()
+        if mode is None:
+            return
 
         await self._ensure_lamps(mode)
+
+    def _get_first_calibration(self) -> str | None:
+        """Returns the first BOSS calibration, or `None` if there are not any."""
+
+        for stage in self.flat_stages:
+            if stage in ["boss_flat", "boss_hartmann", "boss_arcs"]:
+                return stage.removeprefix("boss_")
+
+        return None
 
     async def boss_flat(self):
         """Takes the BOSS flat."""
 
         self.command.info("Taking BOSS flat.")
+
+        if self._get_first_calibration() != "flat":
+            await self._finish_arcs()
 
         await self._ensure_lamps(mode="flat")
 
@@ -234,6 +242,13 @@ class _GotoFieldBaseMacro(Macro):
             self.helpers.lamps.turn_lamp(self.command, ff_lamp, False),
             f"Turning off {ff_lamp} lamp",
         )
+
+    async def _finish_arcs(self):
+        """Prepares for a flat taken after the arcs or hartmanns."""
+
+        if self.helpers.boss.readout_pending:
+            self.command.info("Waiting for BOSS to read out.")
+            await self.helpers.boss.readout(self.command)
 
     async def boss_hartmann(self):
         """Takes the hartmann sequence."""
@@ -460,6 +475,28 @@ class GotoFieldAPOMacro(_GotoFieldBaseMacro):
 
     observatory = "APO"
 
+    def _get_ordered_stages(self) -> list[StageType]:
+        """In RM fields takes the flat after the arcs.
+
+        HgCd takes a long time to warm up and must be off for the flat. If the arcs are
+        first it warms up during the slew, the reconfiguration, and the FVC loop.
+
+        """
+
+        stages = super()._get_ordered_stages()
+
+        if not self._base_config.get("rm_arcs_before_flat", False):
+            return stages
+
+        configuration = self.actor.helpers.jaeger.configuration if self.actor else None
+        if configuration is None or not configuration.is_rm_field:
+            return stages
+
+        stages = [stage for stage in stages if stage != "boss_flat"]
+        stages.insert(stages.index("boss_arcs") + 1, "boss_flat")
+
+        return stages
+
     async def slew(self):
         """Slew to field but keep the rotator at a fixed position."""
 
@@ -561,6 +598,26 @@ class GotoFieldAPOMacro(_GotoFieldBaseMacro):
                 await all_off
             else:
                 self._run_in_background(all_off, "Turning off the lamps")
+
+    async def _finish_arcs(self):
+        """Prepares for a flat. Fails if the lamps for the arcs do not turn off."""
+
+        assert isinstance(self.helpers.lamps, LampsHelperAPO)
+
+        # This task was waiting for the arc lamps to warm up.
+        if self._lamps_task is not None and not self._lamps_task.done():
+            self._lamps_task.cancel()
+        self._lamps_task = None
+
+        # The lamps turn off while BOSS reads.
+        await super()._finish_arcs()
+
+        if self.helpers.lamps.bypassed:
+            return
+
+        await self._all_lamps_off()
+        if not self.helpers.lamps.are_all_off():
+            raise MacroError("The arc lamps are not off. Cannot take the flat.")
 
     async def _ensure_lamps(self, mode: str):
         """Ensures the lamps for flats/arcs/hartmann are on."""

@@ -64,6 +64,8 @@ The following diagram shows the stages in the `.GotoFieldMacro` macro. Note that
 
 At APO the BOSS arc is commanded ``arc_lead_time`` seconds before the lamps are warm, since the ICC flushes the CCDs for about 14 seconds before opening the shutter.
 
+The flat is taken before the Hartmanns and the arcs, except in RM fields at APO, where it is taken after them. HgCd takes 108 seconds to warm up and must be off for the flat, so with this order it warms up during the slew, the reconfiguration, and the FVC loop. This can be disabled with the option ``rm_arcs_before_flat``.
+
 .. _macro-expose:
 
 Expose

@@ -68,6 +68,9 @@ macros:
     arc_lead_time:
       APO: 12
       LCO: 0
+    # In RM fields take the arcs before the flat, so that HgCd warms up during the slew
+    # and the FVC loop. Only used at APO.
+    rm_arcs_before_flat: true
     flat_time:
       APO: 25
       LCO: 100
