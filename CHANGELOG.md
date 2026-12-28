@@ -1,5 +1,12 @@
 # Changelog
 
+## Next release
+
+### ⚙️ Engineering
+
+* Require `uv_build>=0.14.0` to build the package, so that the source distribution does not use GNU-style tar headers, which PyPI warns about.
+
+
 ## 1.5.0 - December 28, 2026
 
 ### 💥 Breaking changes
