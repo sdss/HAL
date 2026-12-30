@@ -2,6 +2,14 @@
 
 ## Next release
 
+### ✨ Improved
+
+* [#79](https://github.com/sdss/hal/pull/79): `expose` and `goto-field` report when BOSS has a finished exposure that has not been read, and how to read or discard it, instead of reporting that BOSS is exposing.
+
+### 🔧 Fixed
+
+* [#79](https://github.com/sdss/hal/pull/79): If `expose`, `goto-field`, or `auto-pilot` are cancelled or fail while BOSS is exposing, the exposure is read when it finishes. Previously, it was never read and BOSS rejected new exposures until it was reset. `abort-exposures` still discards the exposure.
+
 ### ⚙️ Engineering
 
 * Require `uv_build>=0.14.0` to build the package, so that the source distribution does not use GNU-style tar headers, which PyPI warns about.

@@ -457,3 +457,70 @@ async def test_helper_keeps_dither_while_running(
 
     helper.update_params(initial_apogee_dither="B")
     assert helper.params.initial_apogee_dither == "A"
+
+
+async def test_boss_unread(observatory: SimulatedObservatory, macro: ExposeMacro):
+    """The error says that the exposure is unread and not that BOSS is exposing."""
+
+    if observatory.actor.observatory == "APO":
+        observatory.set("boss", "exposureState", "LEGIBLE", 0.0, 0.0)
+    else:
+        observatory.set("yao", "sp2_status_names", "IDLE", "READOUT_PENDING")
+
+    assert await macro.run() is False
+    assert "has not been read" in observatory.messages("error")[0]
+
+    replies = observatory.actor.mock_replies
+    assert "BOSS has an exposure that has not been read." in replies
+    assert "BOSS exposure is running. Not cancelling it." not in replies
+
+
+@pytest.mark.parametrize("abort", [False, True])
+@pytest.mark.parametrize("running", [False, True])
+async def test_cancel_reads_boss(lco: SimulatedLCO, abort: bool, running: bool):
+    """A cancelled exposure is read when it finishes, except if it is aborted.
+
+    ``abort-exposures`` can be used after cancelling or while the macro is running.
+
+    """
+
+    def set_state(*state: str):
+        lco.set("yao", "sp2_status_names", *state)
+
+    macro = lco.actor.helpers.macros["expose"]
+    assert isinstance(macro, ExposeMacro)
+    macro.reset(lco.command, count_boss=1, count_apogee=1)
+
+    finish = lco.sent.block("yao expose")
+    lco.sent.on("yao expose", lambda: set_state("IDLE", "READOUT_PENDING"))
+    lco.sent.on("yao read", lambda: set_state("IDLE"))
+    lco.sent.on("yao abort", lambda: set_state("IDLE"))
+
+    task = asyncio.create_task(macro.run())
+    while not any(cmd.startswith("yao expose") for cmd in lco.sent):
+        await lco.clock.settle()
+    set_state("EXPOSING", "READOUT_PENDING")
+
+    if not (abort and running):
+        macro.cancel()
+        await task
+
+    if abort:
+        lco.sent.fail("yao expose")
+        command = await lco.actor.invoke_mock_command("abort-exposures")
+        await command
+        assert command.status.did_succeed
+
+    await task
+    assert macro.cancelled
+
+    finish.set()
+    for _ in range(20):
+        await lco.clock.settle()
+
+    assert ("yao read" in lco.sent) is not abort
+
+    # BOSS is ready to expose again.
+    lco.sent._results.pop("yao expose", None)
+    macro.reset(lco.command, count_boss=1, count_apogee=1)
+    assert await macro.run() is True

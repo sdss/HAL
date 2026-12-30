@@ -469,6 +469,9 @@ class ExposeMacro(Macro):
         if do_apogee and self.helpers.apogee.is_exposing():
             raise MacroError("APOGEE is already exposing.")
 
+        if do_boss and self.helpers.boss.is_unread():
+            raise MacroError(self.helpers.boss.get_unread_message())
+
         # At LCO the controller rejects new exposures while it is reading.
         reading_ok = self.command.actor.observatory == "APO"
         if do_boss and self.helpers.boss.is_exposing(reading_ok=reading_ok):
@@ -639,6 +642,8 @@ class ExposeMacro(Macro):
         if "expose_boss" in self.flat_stages:
             if self.helpers.boss.is_reading():
                 self.command.info("BOSS is reading.")
+            elif self.helpers.boss.is_unread():
+                self.command.warning("BOSS has an exposure that has not been read.")
             elif self.helpers.boss.is_exposing():
                 self.command.warning("BOSS exposure is running. Not cancelling it.")
 
