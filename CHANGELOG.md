@@ -1,6 +1,6 @@
 # Changelog
 
-## Next release
+## 1.5.1 - December 30, 2026
 
 ### ✨ Improved
 

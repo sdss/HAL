@@ -1904,7 +1904,7 @@ wheels = [
 
 [[package]]
 name = "sdss-hal"
-version = "1.5.1a1"
+version = "1.5.1"
 source = { editable = "." }
 dependencies = [
     { name = "click" },
