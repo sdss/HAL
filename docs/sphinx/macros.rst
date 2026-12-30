@@ -78,6 +78,8 @@ The `hal expose <.ExposeMacro>` macro provides the logic to expose the APOGEE an
 - `~.ExposeMacro.expose_apogee` exposes the APOGEE spectrograph and contains the most complicated logic to support dither pairs and to match the BOSS exposure time. If both ``expose_boss`` and ``expose_apogee`` are enabled (the default), the stages run concurrently.
 - `~.ExposeMacro.cleanup` is only relevant if the macro fails while starting an exposure. In that case it aborts any running exposures and cleans the system.
 
+Cancelling the macro does not stop the ongoing exposures. If BOSS is exposing, it is read in the background when the exposure finishes, and new BOSS exposures are rejected until then. Use ``hal abort-exposures`` to stop and discard the exposures.
+
 The list of available options, with default values, for ``expose`` is:
 
 ..  code-block:: yaml

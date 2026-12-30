@@ -60,6 +60,7 @@ def mock_run(actor: MockedActor, mocker: MockerFixture):
 
     helpers.boss = mocker.AsyncMock(autospec=BOSSHelper)
     helpers.boss.is_exposing = mocker.MagicMock(return_value=False)
+    helpers.boss.is_unread = mocker.MagicMock(return_value=False)
 
     helpers.lamps.list_status = mocker.MagicMock(return_value={})
 

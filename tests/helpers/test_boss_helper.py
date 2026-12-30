@@ -349,3 +349,192 @@ async def test_abort(observatory: SimulatedObservatory):
 
     assert await boss.abort(observatory.command) is True
     assert observatory.sent == expected
+
+
+def set_exposing(observatory: SimulatedObservatory):
+    """Sets the keywords to exposing."""
+
+    if observatory.actor.observatory == "APO":
+        observatory.set("boss", "exposureState", "INTEGRATING", 900.0, 450.0)
+    else:
+        observatory.set("yao", "sp2_status_names", "EXPOSING", "READOUT_PENDING")
+
+
+def set_unread(observatory: SimulatedObservatory):
+    """Sets the keywords to an exposure that has finished but has not been read."""
+
+    if observatory.actor.observatory == "APO":
+        observatory.set("boss", "exposureState", "LEGIBLE", 0.0, 0.0)
+    else:
+        observatory.set("yao", "sp2_status_names", "IDLE", "READOUT_PENDING")
+
+
+def get_commands(observatory: SimulatedObservatory):
+    """Returns the prefix of the exposure command and the readout command."""
+
+    if observatory.actor.observatory == "APO":
+        return "boss exposure science", "boss exposure readout"
+    return "yao expose", "yao read"
+
+
+async def cancel_exposure(observatory: SimulatedObservatory):
+    """Starts an exposure and cancels it. Returns the event that finishes it."""
+
+    boss = observatory.actor.helpers.boss
+    finish = observatory.sent.block(get_commands(observatory)[0])
+
+    task = asyncio.create_task(boss.expose(observatory.command, 900, read_async=True))
+    await observatory.clock.settle()
+    set_exposing(observatory)
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    return finish
+
+
+async def test_cancelled_exposure_is_read(observatory: SimulatedObservatory):
+    boss = observatory.actor.helpers.boss
+    readout = get_commands(observatory)[1]
+    read = observatory.sent.block(readout)
+
+    finish = await cancel_exposure(observatory)
+    await observatory.clock.settle()
+
+    assert boss.will_read_when_done
+    assert not boss.readout_pending
+    assert readout not in observatory.sent
+    assert any("will be read" in text for text in observatory.messages("text"))
+
+    with pytest.raises(HALError, match="The camera is exposing"):
+        await boss.expose(observatory.command, 10)
+
+    # The keyword can change before the command finishes. Do not suggest discarding an
+    # exposure that is about to be read.
+    set_unread(observatory)
+    assert not boss.is_unread()
+
+    finish.set()
+    await observatory.clock.settle()
+
+    assert not boss.will_read_when_done
+    assert boss.readout_pending
+    assert not boss.is_unread()
+    assert observatory.sent.count(readout) == 1
+
+    read.set()
+    await boss.readout(observatory.command)
+    assert not boss.readout_pending
+    assert observatory.sent.count(readout) == 1
+
+
+async def test_exposure_cancelled_when_starting(observatory: SimulatedObservatory):
+    """The exposure is read even if it is cancelled as soon as it is commanded."""
+
+    boss = observatory.actor.helpers.boss
+    exposure, readout = get_commands(observatory)
+    finish = observatory.sent.block(exposure)
+
+    task = asyncio.create_task(boss.expose(observatory.command, 900, read_async=True))
+    asyncio.get_running_loop().call_soon(task.cancel)
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    finish.set()
+    await observatory.clock.settle()
+    assert len(observatory.sent) == 2
+    assert observatory.sent[0].startswith(exposure)
+    assert observatory.sent[1] == readout
+
+
+async def test_cancelled_exposure_fails(observatory: SimulatedObservatory):
+    observatory.sent.fail(get_commands(observatory)[0])
+
+    finish = await cancel_exposure(observatory)
+    finish.set()
+    await observatory.clock.settle()
+
+    assert get_commands(observatory)[1] not in observatory.sent
+    assert not observatory.actor.helpers.boss.will_read_when_done
+    texts = observatory.messages("text")
+    assert any("Not reading the BOSS exposure" in text for text in texts)
+
+
+async def test_cancelled_exposure_readout_fails(observatory: SimulatedObservatory):
+    observatory.sent.fail(get_commands(observatory)[1])
+
+    finish = await cancel_exposure(observatory)
+    finish.set()
+    for _ in range(20):
+        await observatory.clock.settle()
+
+    assert "BOSS readout failed" in observatory.messages("error")[0]
+    assert not observatory.actor.helpers.boss.readout_pending
+
+
+@pytest.mark.parametrize("exposure_fails", [True, False])
+async def test_cancelled_exposure_aborted(
+    observatory: SimulatedObservatory, exposure_fails: bool
+):
+    """An aborted exposure is not read, whatever the status of its command is."""
+
+    boss = observatory.actor.helpers.boss
+    exposure, readout = get_commands(observatory)
+    if exposure_fails:
+        observatory.sent.fail(exposure)
+
+    finish = await cancel_exposure(observatory)
+    assert await boss.abort(observatory.command) is True
+    finish.set()
+    await observatory.clock.settle()
+
+    assert readout not in observatory.sent
+    assert not boss.will_read_when_done
+    texts = observatory.messages("text")
+    assert not any("Not reading" in text for text in texts)
+
+
+async def test_cancelled_exposure_abort_fails(observatory: SimulatedObservatory):
+    """The exposure continues if the abort fails, so it has to be read."""
+
+    is_apo = observatory.actor.observatory == "APO"
+    observatory.sent.fail("boss exposure abort" if is_apo else "yao abort")
+
+    finish = await cancel_exposure(observatory)
+    with pytest.raises(HALError):
+        await observatory.actor.helpers.boss.abort(observatory.command)
+    finish.set()
+    await observatory.clock.settle()
+
+    assert get_commands(observatory)[1] in observatory.sent
+
+
+async def test_expose_unread(observatory: SimulatedObservatory):
+    boss = observatory.actor.helpers.boss
+    assert not boss.is_unread()
+
+    set_unread(observatory)
+    assert boss.is_unread()
+
+    is_apo = observatory.actor.observatory == "APO"
+    discard = "boss clearExposure" if is_apo else "yao reset"
+    with pytest.raises(HALError, match=f"has not been read.*{discard}"):
+        await boss.expose(observatory.command, 10)
+    assert observatory.sent == []
+
+
+async def test_is_unread_while_exposing(observatory: SimulatedObservatory):
+    """The keywords change before the exposure command finishes."""
+
+    boss = observatory.actor.helpers.boss
+    finish = observatory.sent.block(get_commands(observatory)[0])
+
+    task = asyncio.create_task(boss.expose(observatory.command, 900, read_async=True))
+    await observatory.clock.settle()
+
+    set_unread(observatory)
+    assert not boss.is_unread()
+
+    finish.set()
+    await task
