@@ -253,6 +253,22 @@ async def test_reconfigure_offset(
     assert "configuration reverse" in observatory.sent.to("jaeger")
 
 
+async def test_reconfigure_no_configuration(
+    observatory: SimulatedObservatory, macro: _GotoFieldBaseMacro
+):
+    """If HAL does not know the configuration, folds the robots and executes it."""
+
+    observatory.sent.reply("jaeger unwind --status", folded=[False])
+    observatory.actor.helpers.jaeger.configuration = None
+
+    assert await _run(observatory, macro, ["reconfigure"]) is True
+    assert observatory.sent.to("jaeger") == [
+        "unwind --status",
+        "configuration reverse",
+        "configuration execute",
+    ]
+
+
 async def test_reconfigure_offset_folded(
     observatory: SimulatedObservatory, macro: _GotoFieldBaseMacro
 ):

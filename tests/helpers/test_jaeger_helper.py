@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from clu.tools import CaseInsensitiveDict
+
 from hal.exceptions import HALError
 from hal.helpers.jaeger import Configuration
 
@@ -215,10 +217,15 @@ async def test_preload_offset(
     assert apo.configuration.offset is False
 
 
-async def test_preload_offset_no_keyword(apo: SimulatedAPO, jaeger: JaegerHelper):
+async def test_preload_offset_no_keyword(
+    apo: SimulatedAPO, jaeger: JaegerHelper, monkeypatch: pytest.MonkeyPatch
+):
     """The version of actorkeys does not define the keyword."""
 
-    jaeger.model.pop("preloaded_is_offset", None)
+    # Create a new model, since CLU models do not support deleting keywords.
+    keys = {k: v for k, v in jaeger.model.items() if k != "preloaded_is_offset"}
+    monkeypatch.setattr(jaeger, "model", CaseInsensitiveDict(keys))
+    assert "preloaded_is_offset" not in jaeger.model
 
     await _preload(apo, 200)
     assert jaeger.preloaded is not None
