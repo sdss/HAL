@@ -1,5 +1,12 @@
 # Changelog
 
+## Next release
+
+### 🚀 New
+
+* [#80](https://github.com/sdss/hal/pull/80): Support the offset designs preloaded by `jaeger`, which observe the same targets as the previous design with the other fibre (APOGEE or BOSS). If `preloaded_is_offset` is true, the auto-pilot does not fold the robots after the exposures and `goto-field` moves them directly to the new positions. If the robots have moved since the design was preloaded, they are unwound and the design is executed as usual. It requires a version of `jaeger` and `actorkeys` with the `preloaded_is_offset` keyword; otherwise the robots are always folded.
+
+
 ## 1.5.1 - December 30, 2026
 
 ### ✨ Improved

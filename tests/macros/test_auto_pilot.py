@@ -809,6 +809,7 @@ async def test_folds_after_expose(apo: SimulatedAPO, apo_macro: AutoPilotMacro):
         "not_preloaded",
         "cloned",
         "unknown_cloned",
+        "offset",
         "stages",
         "bypassed",
         "cancelling",
@@ -828,6 +829,9 @@ async def test_does_not_fold(
         apo_macro.config["fold_after_expose"] = {"APO": False}
     elif reason == "not_preloaded":
         helpers.jaeger.preloaded = None
+    elif reason == "offset":
+        assert helpers.jaeger.preloaded is not None
+        helpers.jaeger.preloaded.offset = True
     elif reason == "stages":
         mocker.patch.object(Configuration, "get_goto_field_stages", return_value=[])
     elif reason == "bypassed":

@@ -22,6 +22,7 @@ from hal.macros import Macro
 
 
 if TYPE_CHECKING:
+    from hal.helpers.jaeger import Configuration
     from hal.macros.macro import StageType
 
 __all__ = ["GotoFieldAPOMacro"]
@@ -159,19 +160,69 @@ class _GotoFieldBaseMacro(Macro):
         # that failed do not try to reverse the trajectory again.
         reversed_ok = await self.helpers.jaeger.wait_folded()
 
+        # Keep the configuration in case a new one is loaded while the robots move.
+        configuration = self.helpers.jaeger.configuration
+        is_offset = configuration is not None and configuration.offset
+
         if not (await self.helpers.jaeger.is_folded(self.command)):
+            # If folding the robots failed they are not at the previous design.
+            if is_offset and reversed_ok and await self._execute_offset():
+                self._mark_reconfigured(configuration)
+                return
+
             try:
+                # Reversing assumes that the robots are at the previous design, which
+                # is not the case if the offset trajectory was not valid.
+                if is_offset:
+                    raise MacroError("The robots are not at the previous design.")
                 if not reversed_ok:
                     raise MacroError("The robots could not be folded.")
                 await self.send_command("jaeger", "configuration reverse")
             except MacroError:
-                self.command.warning("Reverse trajectory failed. Will try to unwind.")
+                self.command.warning("Cannot reverse the trajectory. Will unwind.")
 
                 if not (await self.helpers.jaeger.unwind(self.command)):
                     raise MacroError("Failed unwindind the FPS array.")
 
         await self.send_command("jaeger", "configuration execute")
+        self._mark_reconfigured(configuration)
+
+    def _mark_reconfigured(self, configuration: Configuration | None):
+        """Indicates that the configuration has been executed."""
+
         self.helpers.jaeger.mark_reconfigured()
+
+        # The offset trajectory starts at the previous design, so it is not valid now.
+        if configuration is not None:
+            configuration.offset = False
+
+    async def _execute_offset(self) -> bool:
+        """Moves the robots to an offset design without folding them.
+
+        Returns `False` if jaeger rejected the trajectory, without moving the robots,
+        because they are not at its initial positions. Any other error fails the macro,
+        since it may not be safe to continue moving the robots.
+
+        """
+
+        self.command.info("Offset design. Not folding the robots.")
+
+        execute = await self.send_command(
+            "jaeger",
+            "configuration execute",
+            raise_on_fail=False,
+        )
+
+        if not execute.status.did_fail:
+            return True
+
+        errors = [str(reply.message.get("error", "")) for reply in execute.replies]
+        if not any("Trajectory validation failed" in error for error in errors):
+            raise MacroError("Failed executing the offset trajectory.")
+
+        self.command.warning("The robots have moved since the preload.")
+
+        return False
 
     async def fvc(self):
         """Run the FVC loop."""

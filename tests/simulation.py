@@ -16,6 +16,9 @@ from unittest.mock import DEFAULT, NonCallableMock
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from clu import Command, CommandStatus
+from clu.legacy.tron import TronKey
+from clu.legacy.types.keys import Key
+from clu.legacy.types.types import Bool
 
 from hal.actor import HALActor
 from hal.exceptions import HALError, MacroError
@@ -37,6 +40,14 @@ def set_key(actor: HALActor, model: str, key: str, *value: Any):
     """Updates a keyword as if it had been received from Tron."""
 
     actor.models[model][key].value = list(value)
+
+
+def add_offset_keyword(actor: HALActor):
+    """Adds ``preloaded_is_offset``, which may not be in the installed actorkeys."""
+
+    name = "preloaded_is_offset"
+    model = actor.models["jaeger"]
+    model[name] = TronKey(name, Key(name, Bool("F", "T")), model=model)
 
 
 def as_mock(obj: Any) -> Any:
@@ -110,11 +121,18 @@ class SentCommands(list[str]):
         helper_mock.side_effect = self._from_helper
         macro_mock.side_effect = self._from_macro
 
-    def fail(self, prefix: str, status: CommandStatus = CommandStatus.FAILED):
-        """Fails the commands that start with ``prefix``."""
+    def fail(
+        self,
+        prefix: str,
+        status: CommandStatus = CommandStatus.FAILED,
+        **message: Any,
+    ):
+        """Fails the commands that start with ``prefix``, with an optional reply."""
 
-        command = Command()
+        command: Any = Command()
         command.set_status(status)
+        if message:
+            command.replies.append(SimpleNamespace(message=message))
         self._results[prefix] = command
 
     def reply(self, prefix: str, **message: Any):

@@ -17,6 +17,8 @@ import pytest
 from hal.exceptions import HALError
 from hal.helpers.jaeger import Configuration
 
+from ..simulation import add_offset_keyword
+
 
 if TYPE_CHECKING:
     from unittest.mock import MagicMock
@@ -42,11 +44,16 @@ async def _load(simulation: SimulatedObservatory, *args: Any, **kwargs: Any):
 
 
 async def _preload(
-    simulation: SimulatedObservatory, design_id: int, cloned: bool = False
+    simulation: SimulatedObservatory,
+    design_id: int,
+    cloned: bool = False,
+    offset: bool | None = None,
 ):
-    """Preloads a design."""
+    """Preloads a design. If ``offset=None`` jaeger does not output the keyword."""
 
     simulation.set("jaeger", "preloaded_is_cloned", cloned)
+    if offset is not None:
+        simulation.set("jaeger", "preloaded_is_offset", offset)
     simulation.set("jaeger", "design_preloaded", design_id)
     await simulation.clock.settle()
 
@@ -185,6 +192,58 @@ async def test_preload_and_load(apo: SimulatedAPO, jaeger: JaegerHelper):
     assert not preloaded.preloaded
     assert preloaded.cloned
     assert preloaded.configuration_id == 10
+
+
+@pytest.mark.parametrize("offset", [True, False, None])
+async def test_preload_offset(
+    apo: SimulatedAPO, jaeger: JaegerHelper, offset: bool | None
+):
+    """The flag is kept when the design is loaded, but not for the next one."""
+
+    add_offset_keyword(apo.actor)
+
+    await _preload(apo, 200, offset=offset)
+    assert jaeger.preloaded is not None
+    assert jaeger.preloaded.offset is bool(offset)
+
+    await _load(apo, 10, 200, 12345)
+    assert apo.configuration.design_id == 200
+    assert apo.configuration.offset is bool(offset)
+
+    # Loaded without preloading it.
+    await _load(apo, 11, 201, 12345)
+    assert apo.configuration.offset is False
+
+
+async def test_preload_offset_no_keyword(apo: SimulatedAPO, jaeger: JaegerHelper):
+    """The version of actorkeys does not define the keyword."""
+
+    jaeger.model.pop("preloaded_is_offset", None)
+
+    await _preload(apo, 200)
+    assert jaeger.preloaded is not None
+    assert jaeger.preloaded.offset is False
+
+
+@pytest.mark.parametrize("goto_complete", [True, False])
+async def test_goto_field_stages_offset(
+    observatory: SimulatedObservatory, goto_complete: bool
+):
+    """An offset design uses the same stages as any other design."""
+
+    add_offset_keyword(observatory.actor)
+    observatory.configuration.goto_complete = goto_complete
+
+    await _preload(observatory, 200, offset=True)
+    await _load(observatory, 10, 200, 12345)
+    assert observatory.configuration.offset
+
+    auto_mode = observatory.actor.config["macros"]["goto_field"]["auto_mode"]
+    expected = "repeat_field_stages" if goto_complete else "new_field_stages"
+
+    stages = observatory.configuration.get_goto_field_stages()
+    assert stages == auto_mode[expected][observatory.actor.observatory]
+    assert "reconfigure" in stages and "fvc" in stages
 
 
 async def test_preload_cleared(apo: SimulatedAPO, jaeger: JaegerHelper):

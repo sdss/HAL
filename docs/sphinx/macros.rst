@@ -66,6 +66,8 @@ At APO the BOSS arc is commanded ``arc_lead_time`` seconds before the lamps are 
 
 The flat is taken before the Hartmanns and the arcs, except in RM fields at APO, where it is taken after them. HgCd takes 108 seconds to warm up and must be off for the flat, so with this order it warms up during the slew, the reconfiguration, and the FVC loop. This can be disabled with the option ``rm_arcs_before_flat``.
 
+If the new design observes the same targets as the previous one with the other fibre (APOGEE or BOSS), and jaeger has preloaded it as an offset design (``preloaded_is_offset``), the ``reconfigure`` stage moves the robots directly to the new positions without folding them. If jaeger rejects the trajectory because the robots have moved since the design was preloaded, they are unwound and the design is executed as usual. The stages selected with ``--auto`` do not change: an offset design in the same field uses the stages for a repeat field, including the FVC loop.
+
 .. _macro-expose:
 
 Expose
@@ -150,5 +152,5 @@ Auto-pilot
 
 The `.AutoPilotMacro` macro loads the next design, runs `.GotoFieldMacro`, and exposes, until it is stopped. At APO it overlaps some operations to reduce the overheads:
 
-- When the exposures finish it starts folding the robots, while the APOGEE cold shutter closes and the next design is loaded. This only happens if there is a preloaded design that needs to be reconfigured and the auto-pilot is not being stopped. The ``reconfigure`` stage waits until the robots are folded, and unwinds them if that failed. If the auto-pilot stops after folding the robots, ``goto-field`` must be run before exposing again. It can be disabled with the option ``fold_after_expose``.
+- When the exposures finish it starts folding the robots, while the APOGEE cold shutter closes and the next design is loaded. This only happens if there is a preloaded design that needs to be reconfigured and is not an offset design, and the auto-pilot is not being stopped. The ``reconfigure`` stage waits until the robots are folded, and unwinds them if that failed. If the auto-pilot stops after folding the robots, ``goto-field`` must be run before exposing again. It can be disabled with the option ``fold_after_expose``.
 - The APOGEE cold shutter is opened at the start of the acquisition, without waiting for the FFS to open, or while waiting for the guider. It is only opened if all the lamps are commanded off and completely off, APOGEE is not exposing, and the gang connector is at the cartridge. Otherwise the shutter is opened, after the usual checks, when the ``expose`` macro starts. The shutter is closed if the auto-pilot fails or is stopped before exposing. It can be disabled with the option ``open_apogee_shutter_early``.

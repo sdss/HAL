@@ -37,6 +37,9 @@ class Configuration:
     configuration_id: int | None = None
     field_id: int | None = None
     cloned: bool = False
+    # Whether the robots can move from the previous design without being folded. It is
+    # only set when the design is preloaded and reset once it has been executed.
+    offset: bool = False
     preloaded: bool = False
     loaded: bool = False
     is_rm_field: bool = False
@@ -369,9 +372,16 @@ class JaegerHelper(HALHelper):
 
         cloned = self.model["preloaded_is_cloned"].value[0]
 
+        # Older versions of jaeger or actorkeys do not have this keyword. In that case,
+        # or if it has not been output, fold the robots as usual.
+        offset = False
+        if "preloaded_is_offset" in self.model:
+            offset = self.model["preloaded_is_offset"].value[0] is True
+
         self.preloaded = Configuration(
             self.actor,
             design_id,
             cloned=cloned,
+            offset=offset,
             preloaded=True,
         )
