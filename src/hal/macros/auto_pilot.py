@@ -397,6 +397,9 @@ class AutoPilotMacro(Macro):
             return
         if jaeger.preloaded.cloned is not False:
             return
+        # The robots go directly to the new positions, but not if they are folded.
+        if jaeger.preloaded.offset:
+            return
         if "reconfigure" not in jaeger.preloaded.get_goto_field_stages():
             return
 

@@ -232,6 +232,122 @@ async def test_reconfigure_reverse_fails(
     assert executed is not unwind_fails
 
 
+async def test_reconfigure_offset(
+    observatory: SimulatedObservatory, macro: _GotoFieldBaseMacro
+):
+    """The robots are not folded, but only the first time."""
+
+    observatory.sent.reply("jaeger unwind --status", folded=[False])
+    observatory.configuration.offset = True
+
+    assert await _run(observatory, macro, ["reconfigure", "fvc"]) is True
+    assert observatory.sent.to("jaeger") == [
+        "unwind --status",
+        "configuration execute",
+        "fvc loop",
+    ]
+
+    # The offset trajectory cannot be used again from the new positions.
+    observatory.sent.clear()
+    assert await _run(observatory, macro, ["reconfigure"]) is True
+    assert "configuration reverse" in observatory.sent.to("jaeger")
+
+
+async def test_reconfigure_no_configuration(
+    observatory: SimulatedObservatory, macro: _GotoFieldBaseMacro
+):
+    """If HAL does not know the configuration, folds the robots and executes it."""
+
+    observatory.sent.reply("jaeger unwind --status", folded=[False])
+    observatory.actor.helpers.jaeger.configuration = None
+
+    assert await _run(observatory, macro, ["reconfigure"]) is True
+    assert observatory.sent.to("jaeger") == [
+        "unwind --status",
+        "configuration reverse",
+        "configuration execute",
+    ]
+
+
+async def test_reconfigure_offset_folded(
+    observatory: SimulatedObservatory, macro: _GotoFieldBaseMacro
+):
+    observatory.configuration.offset = True
+
+    assert await _run(observatory, macro, ["reconfigure"]) is True
+    assert observatory.sent.to("jaeger") == ["unwind --status", "configuration execute"]
+    assert not observatory.configuration.offset
+
+
+@pytest.mark.parametrize("unwind_fails", [True, False])
+async def test_reconfigure_offset_robots_moved(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro, unwind_fails: bool
+):
+    """Unwinds the robots, since the reverse trajectory is not valid either."""
+
+    sent = apo.sent
+    sent.fail(
+        "jaeger configuration execute",
+        error=["Trajectory validation failed. The robots have moved."],
+    )
+
+    def on_unwind():
+        if "jaeger unwind" in sent:  # Not with --status
+            sent._results.pop("jaeger configuration execute")
+
+    sent.on("jaeger unwind", on_unwind)
+
+    if unwind_fails:
+        sent.fail("jaeger unwind")
+    # The last matching result is used.
+    sent._results.pop("jaeger unwind --status")
+    sent.reply("jaeger unwind --status", folded=[False])
+
+    apo.configuration.offset = True
+
+    assert await _run(apo, apo_macro, ["reconfigure"]) is not unwind_fails
+
+    expected = ["unwind --status", "configuration execute", "unwind"]
+    if not unwind_fails:
+        expected.append("configuration execute")
+    assert sent.to("jaeger") == expected
+    assert apo.configuration.offset is unwind_fails
+
+
+@pytest.mark.parametrize("message", [{}, {"error": ["Trajectory failed: collision"]}])
+async def test_reconfigure_offset_fails(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro, message: dict[str, Any]
+):
+    """Does not move the robots again after any other error."""
+
+    apo.sent.reply("jaeger unwind --status", folded=[False])
+    apo.sent.fail("jaeger configuration execute", **message)
+    apo.configuration.offset = True
+
+    assert await _run(apo, apo_macro, ["reconfigure", "fvc"]) is False
+    assert apo.sent.to("jaeger") == ["unwind --status", "configuration execute"]
+    assert "Failed executing the offset trajectory" in apo.messages("error")[-1]
+
+
+async def test_reconfigure_offset_fold_failed(
+    apo: SimulatedAPO, apo_macro: GotoFieldAPOMacro
+):
+    """If folding the robots failed they can be anywhere."""
+
+    apo.sent.fail("jaeger configuration reverse")
+    apo.sent.reply("jaeger unwind --status", folded=[False])
+    apo.configuration.offset = True
+    apo.actor.helpers.jaeger.start_folding(apo.command)
+
+    assert await _run(apo, apo_macro, ["reconfigure"]) is True
+    assert apo.sent.to("jaeger") == [
+        "configuration reverse",
+        "unwind --status",
+        "unwind",
+        "configuration execute",
+    ]
+
+
 async def test_partial_goto_is_complete(
     observatory: SimulatedObservatory, macro: _GotoFieldBaseMacro
 ):
